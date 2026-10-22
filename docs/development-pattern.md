@@ -25,7 +25,7 @@ NapCat 插件加载流程: **模块 import → `plugin_init(ctx)` → 运行**�
 
 1. **模块加载期 (import 时) `ctx` 尚未初始化**。任何模块在加载期不得触碰 `ctx`、`ctx.dataPath`、`ctx.logger`, 不得做文件 IO, 不得调用发送函数。
 2. **单例可以模块加载期导出, 前提是构造期零 IO**(构造不读 ctx、不读文件、不读配置)。真正的 IO 全部推迟到 `plugin_init` 之后。
-3. 全局状态经由唯一的 `pluginState` 单例访问 (含 config 读写与清洗、data 目录 JSON 持久化、logger、定时器注册表), 各模块不自行持有 ctx 或逐层传参。
+3. 全局状态经由唯一的 `pluginState` 单例访问 (含 config 读写与清洗、data 目录 JSON 持久化、logger), 各模块不自行持有 ctx 或逐层传参。后台定时器由所属服务自持, 不设全局注册表, 清理统一在 `plugin_cleanup` 中逐服务 `stop()`。
 
 各专项范式是这条铁律的具体化: store 的"延迟实例化" (store-pattern)、配置读写的"运行期才读盘" (config-pattern)、发送工具的"运行期才调用" (message-send-pattern)。
 

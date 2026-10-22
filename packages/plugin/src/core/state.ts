@@ -42,8 +42,6 @@ class PluginState {
     startTime: number = 0;
     /** 机器人自身 QQ 号 */
     selfId: string = '';
-    /** 活跃的定时器 Map: jobId -> NodeJS.Timeout */
-    timers: Map<string, ReturnType<typeof setInterval>> = new Map();
     /** 运行时统计 */
     stats = {
         processed: 0,
@@ -92,12 +90,6 @@ class PluginState {
      * 清理（在 plugin_cleanup 中调用）
      */
     cleanup(): void {
-        // 清理所有定时器
-        for (const [jobId, timer] of this.timers) {
-            clearInterval(timer);
-            this.logger.debug(`(｡-ω-) 清理定时器: ${jobId}`);
-        }
-        this.timers.clear();
         this.saveConfig();
         this._ctx = null;
     }

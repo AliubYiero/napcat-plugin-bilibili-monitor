@@ -99,6 +99,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 - 【必须】全局状态只能经唯一单例 `pluginState` 访问, 各模块不自行持有 ctx 或逐层传参。
 - 【必须】`plugin_init` 启动顺序固定: `init(ctx)` → `runDataMigration()` → `runConfigMigration()` → `loadConfig()` → `await fetchSelfId()` → 初始化动态运行时快照 → 重建配置 UI → 注册 API 路由与 WebUI 页面 (`registerApiRoutes` / `registerWebUI`) → 注册登录态回调 → 启动轮询。
 - 【必须】初始化失败的取舍: 迁移与存储失败抛错阻止启动; 轮询 / WebUI / 登录态失败降级继续。
+- 【必须】后台定时器由所属服务自持 (`timer` 字段 + `stopped` 标志), `plugin_cleanup` 中逐服务 `stop()` (轮询服务 → 扫码登录会话) 后再 `pluginState.cleanup()`; 不设全局定时器注册表。
 - 【必须】每层只做自己的事 (接收层不认识指令语义、分发层不做业务、store 不含业务规则)。
 - 【必须】外部 API 层与业务解耦 (HTTP 封装只管请求/响应, 不做业务判断)。
 - 【必须】领域术语以 `CONTEXT.md` 为唯一权威, 新术语定型即写入 (带 _Avoid_)。
@@ -213,11 +214,29 @@ pluginState.saveDataFile('my-data.json', data);
 pluginState.getDataFilePath('cache.json'); // 数据文件存于 ctx.dataPath 下
 ```
 
-**定时器**
+**定时器 (服务自持 + 链式 setTimeout)**
 ```ts
-const timer = setInterval(() => { /* ... */ }, 60_000);
-pluginState.timers.set('my_job', timer);
-// pluginState.cleanup() 会遍历 timers 全部 clearInterval, 无需手动逐个清理
+class MyPollingService {
+    private timer: ReturnType<typeof setTimeout> | null = null;
+    private stopped = false;
+
+    start(): void { this.stopped = false; void this.tick(); }
+    stop(): void {
+        this.stopped = true;
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    }
+
+    private async tick(): Promise<void> {
+        if (this.stopped) return;
+        try { await this.runOnce(); } finally { this.scheduleNext(); }
+    }
+
+    private scheduleNext(): void {
+        if (this.stopped) return;
+        this.timer = setTimeout(() => { void this.tick(); }, 60_000);
+    }
+}
+// plugin_cleanup 中逐个 stop(), 再调 pluginState.cleanup()
 ```
 
 **OneBot Action 调用 (四参模式)**

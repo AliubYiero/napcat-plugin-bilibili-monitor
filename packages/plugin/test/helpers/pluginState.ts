@@ -102,6 +102,5 @@ export function createFakePluginState() {
         config: fakeConfig,
         startTime: 0,
         selfId: '',
-        timers: new Map(),
     };
 }

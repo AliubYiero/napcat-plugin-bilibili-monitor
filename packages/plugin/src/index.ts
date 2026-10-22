@@ -33,6 +33,7 @@ import { registerApiRoutes } from './services/apiService';
 import { BiliDynamicPollingService } from './services/dyn/pollingService';
 import { initDynRuntime } from './services/dyn/runtimeService';
 import { BiliLivePollingService } from './services/live/pollingService';
+import { loginService } from './services/user/loginService';
 import { BiliCookieStore } from './store/biliCookieStore';
 import { runConfigMigration } from './store/migration/configMigration';
 import { MigrationValidationError } from './store/migration/plan';
@@ -176,10 +177,10 @@ export const plugin_cleanup: PluginModule['plugin_cleanup'] = async (
     ctx,
 ) => {
     try {
-        // 先停止轮询，再清理全局状态
+        // 先停止轮询与扫码会话，再清理全局状态
         BiliLivePollingService.getInstance().stop();
         BiliDynamicPollingService.getInstance().stop();
-        // TODO: 在这里清理你的资源（定时器、WebSocket 连接等）
+        loginService.stop();
         pluginState.cleanup();
         ctx.logger.info('插件已卸载');
     } catch (e) {
