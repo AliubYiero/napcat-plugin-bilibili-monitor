@@ -254,7 +254,7 @@ export class BiliLivePollingService {
                 await this.pushPendingDynamics(uid);
             }
 
-            // 4. 渲染推送消息: 优先图片卡片, SVG 渲染失败时回退纯文本
+            // 4. 渲染推送消息: 优先图片卡片, 渲染失败时回退纯文本
             const message = await buildChangeMessage(
                 event,
                 this.roomStore,
@@ -343,28 +343,33 @@ export class BiliLivePollingService {
      * 重新开播事件处理：
      * 1. 视为上一场直播结束, 推送一次结束信息
      *    （时长/同接平均的结束时刻取新开播时间）
-     * 2. 推送完成后清理旧场运行时数据（快照/历史/累计观众）
-     * 3. 触发新一场首点同接采集, 再推送重新开播卡片
+     * 2. 推送本场同接变化图表
+     * 3. 在清理前构建重新开播卡片（同接数统计需要上一场快照）
+     * 4. 清理旧场运行时数据（快照/历史/累计观众）并触发新一场首点采集
+     * 5. 推送重新开播卡片
      *
-     * 两段推送互为独立通知, 各自捕获错误, 单段失败不影响另一段;
-     * 都受 restart_stream 推送类型门控, 门控关闭时仍执行运行时清理
+     * 各段推送互为独立通知, 各自捕获错误, 单段失败不影响其余;
+     * 推送受 restart_stream 门控, 门控关闭或无绑定目标时仍执行
+     * 运行时清理与首点采集（否则旧场快照会残留到下一场）
      */
     private async handleRestart(event: ChangeEvent): Promise<void> {
         const { uid } = event;
         const pushTypes = pluginState.config.pushTypes;
-        const pushEnabled =
-            !!pushTypes && pushTypes.includes('restart_stream');
-
         const monitor = this.liveStore.getByUid(uid);
-        if (!monitor || monitor.to.length === 0) {
+        const targets = monitor?.to ?? [];
+        const canPush =
+            !!pushTypes &&
+            pushTypes.includes('restart_stream') &&
+            targets.length > 0;
+        if (!canPush) {
             pluginState.logger.debug(
-                `主播 ${uid} 未绑定推送目标, 跳过重新开播推送`,
+                `重新开播推送未启用或目标缺失, 仅清理运行时数据 uid=${uid}`,
             );
-            return;
         }
 
-        if (pushEnabled) {
-            // 1. 推送上一场的结束信息（结束时 = 新开播时间）
+        // 1. 推送上一场的结束信息（结束时 = 新开播时间）
+        // 2. 推送本场同接变化图表（之后清理旧场运行时数据）
+        if (canPush) {
             try {
                 const endEvent: ChangeEvent = {
                     ...event,
@@ -376,7 +381,7 @@ export class BiliLivePollingService {
                     this.roomStore,
                 );
                 if (endMessage) {
-                    for (const toInfo of monitor.to) {
+                    for (const toInfo of targets) {
                         await sendReplyByToInfo(
                             pluginState.ctx,
                             toInfo,
@@ -391,29 +396,38 @@ export class BiliLivePollingService {
                 );
             }
 
-            // 2. 推送本场同接变化图表, 之后清理旧场运行时数据（快照/历史/累计观众）
-            await this.pushOnlineChart(event, monitor.to);
-            this.roomStore.clearRuntimeData(uid);
+            await this.pushOnlineChart(event, targets);
         }
 
-        // 3. 触发新一场首点同接采集（不受门控影响）
-        void onlineSnapshotService.captureOnStart(uid);
-
-        // 4. 推送重新开播卡片
-        if (pushEnabled) {
+        // 3. 重新开播卡需读取上一场同接统计, 故在清理前构建
+        let restartMessage: OB11PostSendMsg['message'] | null = null;
+        if (canPush) {
             try {
-                const restartMessage = await buildChangeMessage(
+                restartMessage = await buildChangeMessage(
                     event,
                     this.roomStore,
                 );
-                if (restartMessage) {
-                    for (const toInfo of monitor.to) {
-                        await sendReplyByToInfo(
-                            pluginState.ctx,
-                            toInfo,
-                            restartMessage,
-                        );
-                    }
+            } catch (err) {
+                pluginState.logger.error(
+                    `构建重新开播卡片失败 uid=${uid}:`,
+                    err,
+                );
+            }
+        }
+
+        // 4. 清理旧场运行时数据 + 触发新一场首点采集（不受门控影响）
+        this.roomStore.clearRuntimeData(uid);
+        void onlineSnapshotService.captureOnStart(uid);
+
+        // 5. 推送重新开播卡片
+        if (canPush && restartMessage) {
+            try {
+                for (const toInfo of targets) {
+                    await sendReplyByToInfo(
+                        pluginState.ctx,
+                        toInfo,
+                        restartMessage,
+                    );
                 }
             } catch (err) {
                 pluginState.logger.error(

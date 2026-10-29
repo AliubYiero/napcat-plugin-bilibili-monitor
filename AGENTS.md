@@ -2,7 +2,7 @@
 
 本文件是本仓库对 AI 编程代理的唯一指令来源。范式体系的正文在 `docs/`, 领域术语在 `CONTEXT.md`; 本文件只做导航、速查与高频片段, 不复制范式细节。
 
-业务: 监听 Bilibili 直播间状态与主播动态, 推送到指定 QQ 会话; 推送内容为 SVG 渲染卡片 (失败回退纯文本)。动态/视频监听需 B 站登录 (私聊扫码)。
+业务: 监听 Bilibili 直播间状态与主播动态, 推送到指定 QQ 会话; 推送内容为卡片图片 (HTML + CSS 片段经浏览器渲染插件截图, 失败回退纯文本)。动态/视频监听需 B 站登录 (私聊扫码)。
 
 技术栈: TypeScript (ESM) + pnpm monorepo。Vite 打包插件后端为 `dist/index.mjs`; React + Vite + Tailwind 构建 WebUI (单文件 HTML)。插件生命周期钩子与 OneBot 11 交互, 类型来自 `napcat-types` (经本地垫片, 见下)。
 
@@ -45,6 +45,7 @@ packages/plugin   插件后端 (发布物)
   src/handlers/{live,dyn,user}/        执行层 handler (live 下有 online/ 中间层)
   src/handlers/help/                   帮助结构化产物 (helpData.generated.ts, 生成物)
   scripts/generateHelp/                帮助生成脚本 (权威源 cmds/)
+  scripts/renderPreview/               生图预览 (本地 mock /render/fragment + 样本矩阵, 产物落 .scratch/)
   types/napcat-types/                  上游类型垫片 (手工抄录, 勿当业务代码改)
   test/                                vitest 单测 (与 src 纯函数/store 模块对应)
 packages/webui    React SPA (独立构建, 单文件 HTML)
@@ -77,6 +78,7 @@ pnpm check                   # typecheck + test (提 PR / 发版前的判定命�
 pnpm lint                    # biome check (全仓 TS; 忽略类型垫片、*.generated.ts 与 webui/index.html)
 pnpm dev:webui               # WebUI 前端开发服务器 (实时预览)
 pnpm help:generate           # 重建帮助产物 (产物入库)
+pnpm render:preview          # 生图预览: 卡片/图表样本渲染到 .scratch/render-preview/ (本地 mock 宿主, 不连 NapCat)
 
 pnpm deploy                  # 构建后热部署 + 重载 (需 NapCat 端启用 napcat-plugin-debug)
 pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆盖远程正式插件
@@ -271,7 +273,8 @@ if (event.post_type !== EventType.MESSAGE) return;  // 只处理消息事件
 
 - **日志**: 统一 `pluginState.logger` / `ctx.logger`, 方法为 `log`/`debug`/`info`/`warn`/`error`。
 - **生成物**: `*.generated.ts` 与 `src/assets/*.png` 一律由 `pnpm help:generate` 产出并提交, 禁止手改。
-- **外部渲染依赖**: 卡片渲染依赖插件 [napcat-plugin-svg-render](https://github.com/AliubYiero/napcat-plugin-svg-convert) (≥1.1.0, 默认端口 6099); 宿主须安装思源黑体 (Noto Sans CJK SC), 否则尺寸计算偏差会错行溢出。渲染不可用/失败时自动回退纯文本。
+- **外部渲染依赖**: 卡片与同接图表渲染依赖插件 [napcat-plugin-browser-center](https://github.com/AliubYiero/napcat-plugin-browser-center) (默认端口 6099, 接口 `/render/fragment`); 业务侧只产出 `{html, css, selector}` 片段, 由宿主截取元素边框盒成图。宿主字体栈首选思源黑体 (Noto Sans CJK SC), 缺失只影响字形不影响宽度。渲染不可用/失败时自动回退纯文本。
+- **渲染后端单一**: 只保留 `fragmentRenderService`, 不得再加回 SVG 渲染或引入第二后端; 宽度靠 CSS 自适应 (700–1000), 禁止再向宿主请求文本度量来决定宽度。
 - **二维码依赖**: `qrcode` 的 `browser` 字段会把默认入口换成 `lib/browser.js` (无 `toFile`), 插件侧必须从 `qrcode/lib/server.js` 引入并补本地类型 (`src/qrcodeServer.d.ts`); 否则打包后扫码登录报 "QRCode.toFile is not a function"。
 - **禁止 emoji**: 代码中不使用 Unicode emoji 字符。需要装饰性输出时用颜文字, 例如:
   ```ts

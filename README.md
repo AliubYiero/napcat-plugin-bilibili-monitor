@@ -118,6 +118,7 @@ napcat-plugin-bilibili-monitor/
 │   │   │   ├── utils/                     # messageSend（唯一发送出口）/ atBotPrefix / format
 │   │   │   └── assets/                    # 帮助图片（生成物，入库）
 │   │   ├── scripts/generateHelp/          # 帮助生成脚本（cmds/ 为权威源）
+│   │   ├── scripts/renderPreview/         # 生图预览（本地 mock /render/fragment + 样本矩阵）
 │   │   ├── types/napcat-types/            # 上游类型垫片（手工抄录）
 │   │   └── test/                          # vitest 单测
 │   ├── shared/                            # 跨包共享（配置/展示占位符/UI 骨架/帮助类型）
@@ -129,9 +130,9 @@ napcat-plugin-bilibili-monitor/
 
 ### 依赖
 
-本插件依赖外部渲染插件 [napcat-plugin-svg-render](https://github.com/AliubYiero/napcat-plugin-svg-convert)（用于将 SVG 卡片渲染为图片，默认端口 `6099`），需先安装并启用，且版本 **≥ 1.1.0**（宽度计算依赖其 `fontFamily` 参数透传）。渲染插件不可用或渲染失败时，推送会自动回退纯文本。
+本插件依赖外部渲染插件 [napcat-plugin-browser-center](https://github.com/AliubYiero/napcat-plugin-browser-center)（用于把卡片的 HTML + CSS 片段截图成图片，默认端口 `6099`，须提供 `/render/fragment` 接口），需先安装并启用。渲染插件不可用或渲染失败时，推送会自动回退纯文本。
 
-图片渲染默认使用思源黑体（Noto Sans CJK SC）。**若渲染宿主系统未安装思源黑体，文本尺寸计算会出错，可能导致图片渲染错行、溢出等不可预计的情况**，请先安装字体：
+卡片与同接图表的字体栈首选思源黑体（Noto Sans CJK SC）。**未安装时只是字形不如预期，不会错行溢出**（宽度由浏览器排版决定，不再靠远端度量）；仍建议安装以获得与设计稿一致的字形：
 
 ```bash
 # Linux
@@ -155,6 +156,7 @@ pnpm install
 pnpm build          # 构建 WebUI + 插件后端（输出 packages/plugin/dist）
 pnpm dev:webui      # WebUI 前端开发服务器（实时预览）
 pnpm help:generate  # 重建帮助产物（图片 / 文本 / 结构化数据，产物入库）
+pnpm render:preview # 生图预览：卡片/图表样本矩阵渲染到 .scratch/render-preview/（不连 NapCat）
 
 pnpm lint           # biome check（含格式化检查）
 pnpm check          # typecheck + test（提 PR / 发版前的判定命令）
@@ -170,6 +172,24 @@ pnpm check          # typecheck + test（提 PR / 发版前的判定命令）
 pnpm deploy         # 构建 + 部署 + 热重载（正式 id）
 pnpm deploy:dev     # 以 <name>-dev 新 id 部署，不覆盖远程正式插件
 ```
+
+### 生图预览
+
+卡片与同接图表的版式改动不必连 NapCat 验收：
+
+```bash
+pnpm render:preview
+```
+
+脚本会起一个本地模拟宿主（`127.0.0.1:6099`，用 playwright-core 驱动系统 Chrome 复刻 `/render/fragment` 的渲染与截图流程），插件侧照常发 HTTP，把样本矩阵渲染到 `.scratch/render-preview/`，每张样本三件套：
+
+- `{name}.html` —— 自包含页面（外壳 + CSS + 片段），双击即可看排版
+- `{name}.png` —— 实际渲染结果
+- `{name}.request.json` —— 发给宿主的请求体
+
+另有一份 `.scratch/render-preview/index.html` 汇总页，把全部样本的图片与 html 链接并排列出，直接用它逐个对照最快。
+
+样本矩阵在 `packages/plugin/scripts/renderPreview/fixtures.ts`（13 张卡片：开播/改标题/改分区/重开播/下播 5 种事件形态 + 重新开播合成的结束信息 + 超长·极短标题·缺封面·缺头像等变体；另 3 张同接图表，共 16 个样本），增减样本直接编辑该文件。系统 Chrome 不在默认路径时用 `CHROME_PATH` 指定，端口冲突用 `RENDER_PREVIEW_PORT` 覆盖。
 
 ## 架构说明
 

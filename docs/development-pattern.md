@@ -61,19 +61,20 @@ ADR 记录"难逆转、无上下文会意外、真实权衡"三类决策, 每份
 
 | ADR | 结论 | 约束 |
 | --- | --- | --- |
-| 0001 SVG 渲染推送卡片 | 用外部 SVG 渲染插件生成卡片图片, 失败回退文本, 不引入本地重依赖 | services 推送链路的失败回退纪律 |
+| 0001 SVG 渲染推送卡片 (已被 0015 取代) | 用外部渲染插件生成卡片图片, 失败回退文本, 不引入本地重依赖 | services 推送链路的失败回退纪律 |
 | 0003 napcat-types 类型垫片 | 用 `tsconfig` `paths` 把 `napcat-types/*` 重定向到本地信实垫片, 以此恢复 `pnpm typecheck` 判定 (取代"以 vite build 为唯一验证手段") | 类型来源、构建与验证命令的使用 |
 | 0004 离线变化检测 | 推翻 0002: 未直播时同样检测标题/分区变化, 独立事件类型 | 轮询比对与变化事件的实现 |
 | 0005 配置 Schema 运行时注入 | Schema 构建参数注入运行时数据, 禁止 config 模块静态 import 业务模块 (避免循环引用) | config-pattern 的 Schema 静态/动态边界 |
 | 0006 会话启用默认开启 | 会话级开关按 `enabled !== false` 宽松判定, 承载于独立的会话配置数据文件, 入口最前端短路 | store-pattern 的会话级配置、config-pattern、instruction-pattern 的接收层 |
 | 0007 数据文件拓扑 | 按业务域拆分 6 个数据文件 + 会话配置 1 个, 统一 `{ version: 1, data }` 包裹, 一次性迁移 | store-pattern 的文件划分与版本约定 |
-| 0008 SVG 渲染字体 | 改用思源黑体, 字体栈由常量统一, 宽度计算传 `fontFamily` 与渲染对齐 | services 渲染链路的字体取值与度量一致性 |
+| 0008 SVG 渲染字体 (已被 0015 取代) | 改用思源黑体, 字体栈由常量统一, 宽度计算与渲染对齐 | services 渲染链路的字体取值 |
 | 0009 迁移到模板三包架构 | 采用 napcat-plugin-template 的 `packages/plugin` + `packages/shared` + `packages/webui` 布局与范式 (配置单源 FIELDS、帮助结构化产物、模板 WebUI 页面集) | 全仓结构、构建与发布链路 |
 | 0010 配置字段集收敛 | 配置不含插件全局启停与指令前缀 (宿主职责 / 内部常量), 字段集固定为 6 项 | config-pattern 的字段集与清洗 |
 | 0011 登录状态作为声明式配置 kind | 新增无 key 的 `login` kind, 面板静态展示、WebUI 交互扫码; 会话按来源限制刷新 | config-pattern / webui-config-pattern 的登录展示块与端点 |
 | 0012 WebUI 监听写操作信任边界 | WebUI 视为超级管理员; 写路由无鉴权; 静默写入不发 QQ 消息/不补推; 多目标部分成功 | webui-config-pattern 的可写页面纪律、监听状态页 |
 | 0013 监听健康快照只存内存 | 轮询/登录/渲染健康为进程内单例, 不新增数据文件; 重启显示未知; 空闲与异常分离 | webui-config-pattern 的健康条、store-pattern 的文件拓扑 |
 | 0014 上限元数据由后端下发 | 上下限与默认值随 `GET /monitors/limits` 返回; 前端不复制常量; 超管私聊标记无限 | webui-config-pattern 的上限编辑、config/service 的默认值单源 |
+| 0015 卡片改由浏览器截取 HTML 片段 | 渲染后端收敛为 browser-center 的 `/render/fragment`; 卡片/图表产出 `{html, css, selector}`; 宽度交给 CSS 自适应 (700–1000), 删除远端宽度度量与截断校准; 图片绝对 URL; `pnpm render:preview` 本地出图 | services 渲染链路、推送卡片版式与生图脚本 |
 
 ## 尚未成文的区域
 

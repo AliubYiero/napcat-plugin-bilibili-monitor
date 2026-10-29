@@ -4,13 +4,23 @@ import type {
     PollHealthView,
     RenderHealthView,
 } from 'shared';
-import { svgRenderService } from '../svgRenderService';
+import {
+    type FragmentMarkup,
+    fragmentRenderService,
+} from '../fragmentRenderService';
 
 const RENDER_PROBE_CACHE_MS = 60_000;
-const RENDER_PROBE_TIMEOUT_MS = 3_000;
+/**
+ * 探测超时: 须覆盖宿主冷启动浏览器的时间
+ * 低于该值会在 Chromium 起来之前就失败, 把可用渲染误报成不可用
+ */
+const RENDER_PROBE_TIMEOUT_MS = 10_000;
 
-const PROBE_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#FB7299"/></svg>';
+const PROBE_MARKUP: FragmentMarkup = {
+    html: '<div id="render-probe"></div>',
+    css: '#render-probe{width:8px;height:8px;background:#FB7299}',
+    selector: '#render-probe',
+};
 
 type PollKind = 'live' | 'dyn';
 
@@ -145,10 +155,11 @@ export class HealthSnapshot {
 
         const task = (async () => {
             try {
-                const result = await withTimeout(
-                    svgRenderService.renderSvg(PROBE_SVG, false),
-                    RENDER_PROBE_TIMEOUT_MS,
-                );
+                const result =
+                    await fragmentRenderService.renderFragment(
+                        PROBE_MARKUP,
+                        { timeoutMs: RENDER_PROBE_TIMEOUT_MS },
+                    );
                 this.render = {
                     probedAt: Date.now(),
                     available: result.success,
@@ -191,30 +202,6 @@ export class HealthSnapshot {
         }
         return health;
     }
-}
-
-function withTimeout<T>(
-    promise: Promise<T>,
-    timeoutMs: number,
-): Promise<T | { success: false; message: string }> {
-    return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-            resolve({ success: false, message: '渲染探测超时' });
-        }, timeoutMs);
-        promise.then(
-            (value) => {
-                clearTimeout(timer);
-                resolve(value);
-            },
-            (error) => {
-                clearTimeout(timer);
-                resolve({
-                    success: false,
-                    message: toErrorMessage(error),
-                });
-            },
-        );
-    });
 }
 
 export const healthSnapshot = new HealthSnapshot();

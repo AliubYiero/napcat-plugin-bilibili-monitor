@@ -3,8 +3,8 @@
  *
  * 职责：
  * 1. 从变化事件与房间存储收集卡片所需数据
- * 2. 按标题宽度动态计算卡片宽度（最小 700px，上限 1000px）
- * 3. 生成 SVG 代码，经渲染插件渲染为图片
+ * 2. 生成卡片 HTML + CSS 片段（宽度由 CSS 自适应：最小 700px，上限 1000px）
+ * 3. 经浏览器渲染插件把片段截图为图片
  * 4. 组装三段式消息 [文本, 图片, 链接]；任何环节失败返回 null，
  *    由调用方回退到纯文本推送
  */
@@ -27,9 +27,11 @@ import {
     roomUrl,
 } from '../../utils/format';
 import {
+    FRAGMENT_RENDER_TIMEOUT_MS,
+    type FragmentMarkup,
+    fragmentRenderService,
     RENDER_FONT_FAMILY,
-    svgRenderService,
-} from '../svgRenderService';
+} from '../fragmentRenderService';
 import { calcAverageOnline } from './onlineSnapshotsService';
 
 /** 平均同接数剪切窗口（秒）：剪掉开播后前 5 分钟的预热期 */
@@ -53,20 +55,37 @@ const CARD_MIN_WIDTH = 700;
 const CARD_MAX_WIDTH = 1000;
 /** 卡片固定高度 */
 const CARD_HEIGHT = 218;
+/** 卡片外框宽度 */
+const CARD_BORDER_WIDTH = 1;
 /** 标题字体大小 */
 const TITLE_FONT_SIZE = 15;
-/** 标题可用最大宽度（卡片最大宽度 - 内容区左侧固定偏移 380） */
-const TITLE_MAX_WIDTH = CARD_MAX_WIDTH - 380;
 
 /**
- * 宽度布局说明（偏移值由 SVG 模板决定）：
- * 内容卡片左缘 x=80、右外距 32；封面固定 236 宽；内容区自 x=316 起、
- * 左右内边距各 16。
- * => 标题可用宽 = cardWidth - (80 + 236 + 16 + 16 + 32) = cardWidth - 380
+ * 渲染视口
+ *
+ * 卡片的 `width:fit-content` 以视口宽度为上限，视口若窄于卡片上限，
+ * 长标题会被提前省略成短卡片；故视口必须比卡片最大宽度更宽。
+ * 高度留出余量，避免卡片在视口底边被裁。
+ *
+ * 导出一份供生图脚本 (`pnpm render:preview`) 复用，保证预览与线上同一视口。
+ */
+export const CARD_RENDER_VIEWPORT = {
+    width: CARD_MAX_WIDTH + 100,
+    height: CARD_HEIGHT + 80,
+} as const;
+
+/**
+ * 宽度布局说明（与 SVG 版版式一一对应）：
+ * 左外距 16、头像 48、间距 16、右外距 32，外框 1px；
+ * 内容卡片左缘自此起算，封面固定 236 宽，内容区左右内边距各 16。
+ * 卡片宽度 = 左侧固定段 (16+48+16+32+2+236) + 标题宽 + 32，
+ * 即标题可用宽 = cardWidth - 380；CSS 版把这条等式交给
+ * `width:fit-content` + `max-width` 自适应，长标题由标题行的
+ * `text-overflow:ellipsis` 截断。
  */
 
-/** 卡片渲染配置 */
-interface CardConfig {
+/** 卡片渲染配置（也是卡片标记的入参，供生图脚本构造样本） */
+export interface CardConfig {
     roomId: number;
     cover: string;
     avatar: string;
@@ -117,38 +136,18 @@ export async function buildPushCardMessage(
             roomStore,
         );
 
-        // 计算标题宽度并动态决定卡片宽度（计算失败用默认 700 继续）
-        let title = config.title;
-        const widthRes = await svgRenderService.calculateTextWidth(
-            title,
-            TITLE_FONT_SIZE,
+        // 渲染卡片片段为图片（宽度由 CSS 自适应，长标题由省略号截断）
+        const result = await fragmentRenderService.renderFragment(
+            buildCardMarkup(config),
+            {
+                width: CARD_RENDER_VIEWPORT.width,
+                height: CARD_RENDER_VIEWPORT.height,
+                timeoutMs: FRAGMENT_RENDER_TIMEOUT_MS,
+            },
         );
-        let titleWidth = widthRes.success
-            ? (widthRes.totalWidth ?? 0)
-            : 0;
-        if (titleWidth > TITLE_MAX_WIDTH) {
-            const truncated = await truncateTitle(
-                title,
-                TITLE_MAX_WIDTH,
-                titleWidth,
-            );
-            title = truncated.text;
-            titleWidth = truncated.width;
-        }
-        const cardWidth = Math.min(
-            CARD_MAX_WIDTH,
-            Math.max(CARD_MIN_WIDTH, 380 + titleWidth),
-        );
-
-        // 渲染 SVG 为图片
-        const svg = generateSvgContent(
-            { ...config, title },
-            cardWidth,
-        );
-        const result = await svgRenderService.renderSvg(svg, true);
         if (!result.success || !result.imageBase64) {
             pluginState.logger.debug(
-                `SVG 卡片渲染失败, 回退纯文本: ${result.message ?? '未知原因'}`,
+                `卡片渲染失败, 回退纯文本: ${result.message ?? '未知原因'}`,
             );
             return null;
         }
@@ -176,7 +175,7 @@ export async function buildPushCardMessage(
 }
 
 /**
- * 构建推送消息：优先 SVG 卡片，渲染失败时回退纯文本。
+ * 构建推送消息：优先渲染卡片图片，渲染失败时回退纯文本。
  * 供轮询推送与 add 立即推送等场景复用。
  */
 export async function buildChangeMessage(
@@ -432,6 +431,25 @@ function computeOnlineStats(
         return result;
     }
 
+    if (event.type === 'restart_stream') {
+        // 重新开播：复用下播口径统计上一场全程, 结束时刻为新的开播时间
+        const old = event.oldRoomInfo;
+        const startTime = old?.live_time || 0;
+        const endTimeSec =
+            (event.newValue as number) ||
+            Math.floor(Date.now() / 1000);
+        if (startTime > 0 && snapshots.length > 0) {
+            result.averageOnline = calcAverageOnline(
+                snapshots,
+                startTime,
+                endTimeSec,
+                ONLINE_TRIM_START_SEC,
+                ONLINE_TRIM_END_SEC,
+            );
+        }
+        return result;
+    }
+
     if (
         event.type === 'title_changed' ||
         event.type === 'area_changed'
@@ -459,8 +477,13 @@ function durationLine(
     return `时长: ${formatDuration(durationSec)}`;
 }
 
-/** 收集卡片渲染所需的展示数据 */
-function collectCardConfig(
+/**
+ * 收集卡片渲染所需的展示数据
+ *
+ * 时长基准按事件语义取：结束类事件（含重新开播合成的结束信息）取
+ * 变更前快照的开播时间，其余事件取最新快照（缺失时回退变更前快照）
+ */
+export function collectCardConfig(
     event: ChangeEvent,
     type: number,
     latest: BiliLiveRoomInfo | undefined,
@@ -483,24 +506,36 @@ function collectCardConfig(
     const parentArea =
         latest?.parent_area_name || old?.parent_area_name || '';
     const area = latest?.area_name || old?.area_name || '';
-    const liveTimeSec = latest?.live_time || old?.live_time || 0;
+    // 时长基准：结束类事件的 latest 可能已是新场（重新开播合成出来的
+    // 结束信息），必须取变更前快照的开播时间，否则时长会被算成几秒
+    const liveTimeSec =
+        type === LiveType.STOP_LIVE
+            ? old?.live_time || latest?.live_time || 0
+            : latest?.live_time || old?.live_time || 0;
     const roomId = latest?.room_id || old?.room_id || 0;
 
     // 直播中判定：开播时间存在且未超过当前时间（离线时 live_time 为 0）
     const isLive = liveTimeSec > 0 && nowSec >= liveTimeSec;
 
+    // 时长终点：重新开播触发的结束信息以新开播时间为结束时刻
+    const durationEndSec = event.endTimeSec ?? nowSec;
     let liveDuration = '';
-    const durationSec = nowSec - liveTimeSec;
-    if (isLive && type !== LiveType.START_LIVE && durationSec > 0) {
+    const durationSec = durationEndSec - liveTimeSec;
+    // 开播/重新开播卡片不显示时长（时长由下播或重新开播的结束信息给出）
+    const showLiveDuration =
+        type !== LiveType.START_LIVE &&
+        type !== LiveType.RESTART_LIVE;
+    if (isLive && showLiveDuration && durationSec > 0) {
         liveDuration = formatDuration(durationSec);
     }
 
-    // 同接数据（仅改标题/改分区/下播事件）
+    // 同接数据（改标题/改分区/下播, 以及重新开播取上一场全程平均）
     const { averageOnline } =
         roomStore &&
         (type === LiveType.CHANGE_LIVE_TITLE ||
             type === LiveType.CHANGE_LIVE_PARTITION ||
-            type === LiveType.STOP_LIVE)
+            type === LiveType.STOP_LIVE ||
+            type === LiveType.RESTART_LIVE)
             ? computeOnlineStats(event, roomStore)
             : { averageOnline: null };
 
@@ -541,37 +576,6 @@ function mapChangeType(type: ChangeType): number | null {
     }
 }
 
-/** 截断标题使其宽度不超过 maxWidth，追加省略号（最多 3 次宽度校准） */
-async function truncateTitle(
-    title: string,
-    maxWidth: number,
-    fullWidth: number,
-): Promise<{ text: string; width: number }> {
-    // 按等宽比例估算首个候选长度（预留空间给省略号）
-    let target = Math.max(
-        1,
-        Math.floor((title.length * maxWidth) / fullWidth) - 1,
-    );
-    for (let i = 0; i < 3; i++) {
-        if (target >= title.length) break;
-        const text = `${title.slice(0, target)}…`;
-        const res = await svgRenderService.calculateTextWidth(
-            text,
-            TITLE_FONT_SIZE,
-        );
-        if (
-            res.success &&
-            res.totalWidth !== undefined &&
-            res.totalWidth <= maxWidth
-        ) {
-            return { text, width: res.totalWidth };
-        }
-        target = Math.max(1, Math.floor(target * 0.8));
-    }
-    // 兜底：极端保守截断（约 6 个全角字符）
-    return { text: `${title.slice(0, 6)}…`, width: maxWidth };
-}
-
 /** 渲染事件副标题 */
 function renderSubTitle(type: number): string {
     switch (type) {
@@ -590,21 +594,30 @@ function renderSubTitle(type: number): string {
     }
 }
 
-/** XML 转义，防止标题/链接中的特殊字符破坏 SVG */
-function escapeXml(str: string): string {
+/** HTML 转义，防止标题/链接中的特殊字符破坏标记结构 */
+function escapeHtml(str: string): string {
     return str
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
+        .replace(/'/g, '&#39;');
 }
 
-/** 生成卡片 SVG 代码（宽度随标题伸缩，最小 700 最大 1000） */
-function generateSvgContent(
-    config: CardConfig,
-    cardWidth: number,
-): string {
+/** 同接数图标（B 站播放量图标双 path，白色填充，原始视口 1024） */
+const ONLINE_ICON_PATHS =
+    '<path d="M512.3 276.9c-228.4 0-374 178.5-393.8 255.9 19.3 78.2 165.5 256 393.8 256s373.8-176.5 393.9-256c-19.7-78.2-165.6-255.9-393.9-255.9z m0 452.9c-182.3 0-303.2-131.1-331.5-196.7C209.6 467.4 331.2 336 512.3 336c181.9 0 303 131.2 331.5 196.9-28.6 65.6-149.8 196.9-331.5 196.9z" fill="#ffffff"/>' +
+    '<path d="M512.3 434.4c-54.4 0-98.4 44.1-98.4 98.5s44.1 98.4 98.4 98.4c54.4 0 98.5-44.1 98.5-98.4 0-54.4-44.1-98.5-98.5-98.5z m0 137.9c-21.7 0-39.4-17.7-39.4-39.4s17.6-39.4 39.4-39.4 39.4 17.7 39.4 39.4-17.7 39.4-39.4 39.4z" fill="#ffffff"/>';
+
+/**
+ * 生成卡片片段（HTML + CSS + 目标选择器）
+ *
+ * 版式与旧 SVG 版逐像素对齐：1px 外框、48 圆形头像、236×134 封面、
+ * 叠在封面上的状态标签/时长阴影/同接数，均沿用原坐标。
+ * 宽度不再由标题宽度算死，而是 `width:fit-content` + 700/1000 上下限
+ * 自适应，超长标题由标题行的 `text-overflow:ellipsis` 截断。
+ */
+export function buildCardMarkup(config: CardConfig): FragmentMarkup {
     const {
         cover,
         avatar,
@@ -619,119 +632,217 @@ function generateSvgContent(
         averageOnline,
     } = config;
 
-    const contentCardWidth = cardWidth - 112; // 80 左外距 + 32 右外距
-    const contentAreaWidth = contentCardWidth - 236; // 封面固定 236 宽
     // 未开播时不显示时长
     const showDuration = isLive && liveDuration.length > 0;
     const subTitle = renderSubTitle(type);
-    // 开播事件显示开播时间, 其它事件显示事件发生时间
-    const headerTime = type === LiveType.START_LIVE ? liveTime : time;
+    // 开播/重新开播事件显示开播时间, 其它事件显示事件发生时间
+    const headerTime =
+        type === LiveType.START_LIVE || type === LiveType.RESTART_LIVE
+            ? liveTime
+            : time;
+
+    // 封面右上角状态标签: 直播结束 56 宽, 直播中/未开播 44 宽
+    let statusText = '未开播';
+    let statusClass = 'status is-offline';
+    if (type === LiveType.STOP_LIVE) {
+        statusText = '直播结束';
+        statusClass = 'status is-stop';
+    } else if (isLive) {
+        statusText = '直播中';
+        statusClass = 'status is-live';
+    }
+
+    // 图片加载失败时隐藏自身, 露出容器底色（片段渲染只等 complete, 不判成败）
+    const avatarHtml = avatar
+        ? `<img class="avatar-img" src="${escapeHtml(avatar)}" alt="" onerror="this.style.display='none'"/>`
+        : '';
+    const coverHtml = cover
+        ? `<img class="cover-img" src="${escapeHtml(cover)}" alt="" onerror="this.style.display='none'"/>`
+        : '';
+    const durationHtml = showDuration
+        ? `<div class="duration">${escapeHtml(liveDuration)}</div>`
+        : '';
     // 封面左下角同接数（有可算平均数时显示）
-    const onlineCount =
+    const onlineHtml =
         averageOnline !== null
-            ? `
-	<!-- 封面左下角同接数 -->
-	<g transform="translate(88,175) scale(0.02)">
-		<path d="M512.3 276.9c-228.4 0-374 178.5-393.8 255.9 19.3 78.2 165.5 256 393.8 256s373.8-176.5 393.9-256c-19.7-78.2-165.6-255.9-393.9-255.9z m0 452.9c-182.3 0-303.2-131.1-331.5-196.7C209.6 467.4 331.2 336 512.3 336c181.9 0 303 131.2 331.5 196.9-28.6 65.6-149.8 196.9-331.5 196.9z" fill="#ffffff"/>
-		<path d="M512.3 434.4c-54.4 0-98.4 44.1-98.4 98.5s44.1 98.4 98.4 98.4c54.4 0 98.5-44.1 98.5-98.4 0-54.4-44.1-98.5-98.5-98.5z m0 137.9c-21.7 0-39.4-17.7-39.4-39.4s17.6-39.4 39.4-39.4 39.4 17.7 39.4 39.4-17.7 39.4-39.4 39.4z" fill="#ffffff"/>
-	</g>
-	<text x="110" y="190" font-size="13" fill="#ffffff">${averageOnline}</text>`
+            ? `<div class="online"><svg class="online-icon" viewBox="0 0 1024 1024" aria-hidden="true">${ONLINE_ICON_PATHS}</svg><span class="online-count">${averageOnline}</span></div>`
             : '';
 
-    const avatarImage = avatar
-        ? `<image href="${escapeXml(avatar)}" x="16" y="16" width="48" height="48"
-               preserveAspectRatio="xMidYMid slice"
-               clip-path="url(#avatarClip)"/>`
-        : '';
-    const coverImage = cover
-        ? `<image href="${escapeXml(cover)}" x="80" y="68" width="236" height="134"
-               preserveAspectRatio="xMidYMid slice"/>`
-        : '';
-    const durationText = showDuration
-        ? `<text x="305" y="190" font-size="13" fill="#ffffff" text-anchor="end">${escapeXml(liveDuration)}</text>`
-        : '';
-    // 封面右上角状态标签：直播结束为 56 宽粉色标签，直播中为 44 宽粉色，未开播为 44 宽灰色
-    const isStopLive = type === LiveType.STOP_LIVE;
-    const liveStatusTag = isStopLive
-        ? `
-	<!-- 封面右上角状态标签 -->
-	<rect x="254" y="74" width="56" height="20" rx="2" ry="2" fill="#b9b9b9"/>
-	<text x="282" y="84" font-size="12" fill="#ffffff" text-anchor="middle" dominant-baseline="central">直播结束</text>`
-        : `
-	<!-- 封面右上角状态标签 -->
-	<rect x="266" y="74" width="44" height="20" rx="2" ry="2" fill="${isLive ? '#f69' : '#b9b9b9'}"/>
-	<text x="288" y="84" font-size="12" fill="#ffffff" text-anchor="middle" dominant-baseline="central">${isLive ? '直播中' : '未开播'}</text>`;
+    const html = `<div id="bili-live-card">
+    <div class="avatar">${avatarHtml}</div>
+    <div class="body">
+        <div class="header">
+            <div class="up-name">${escapeHtml(upName)}</div>
+            <div class="sub-title">${escapeHtml(headerTime)} · ${escapeHtml(subTitle)}</div>
+        </div>
+        <div class="content-card">
+            <div class="cover">
+                ${coverHtml}
+                <div class="${statusClass}">${statusText}</div>
+                <div class="duration-shadow"></div>
+                ${durationHtml}
+                ${onlineHtml}
+            </div>
+            <div class="info">
+                <div class="title">${escapeHtml(title)}</div>
+                <div class="partition">${escapeHtml(partition)}</div>
+            </div>
+        </div>
+    </div>
+</div>`;
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${cardWidth + 2}" height="${CARD_HEIGHT + 2}"
-     viewBox="0 0 ${cardWidth + 2} ${CARD_HEIGHT + 2}"
-     font-family="${RENDER_FONT_FAMILY}">
-<defs>
-	<!-- 头像圆形裁剪 -->
-	<clipPath id="avatarClip">
-		<circle cx="40" cy="40" r="24"/>
-	</clipPath>
+    const css = `
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+#bili-live-card{
+    display:flex;
+    align-items:flex-start;
+    width:fit-content;
+    min-width:${CARD_MIN_WIDTH + CARD_BORDER_WIDTH * 2}px;
+    max-width:${CARD_MAX_WIDTH + CARD_BORDER_WIDTH * 2}px;
+    height:${CARD_HEIGHT + CARD_BORDER_WIDTH * 2}px;
+    padding:16px 32px 16px 16px;
+    border:${CARD_BORDER_WIDTH}px solid #E3E5E7;
+    background:#ffffff;
+    color:#18191C;
+    font-family:${RENDER_FONT_FAMILY};
+}
+#bili-live-card .avatar{
+    flex:0 0 48px;
+    width:48px;
+    height:48px;
+    margin-right:16px;
+    border-radius:50%;
+    overflow:hidden;
+    background:#cccccc;
+}
+#bili-live-card .avatar-img,
+#bili-live-card .cover-img{
+    display:block;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+}
+#bili-live-card .body{
+    display:flex;
+    flex:1 1 auto;
+    flex-direction:column;
+    min-width:0;
+}
+#bili-live-card .header{
+    height:52px;
+    overflow:hidden;
+}
+#bili-live-card .up-name{
+    font-size:17px;
+    font-weight:bold;
+    line-height:22px;
+}
+#bili-live-card .sub-title{
+    font-size:13px;
+    line-height:22px;
+    color:#9499A0;
+}
+#bili-live-card .content-card{
+    position:relative;
+    display:flex;
+    height:134px;
+    border-radius:6px;
+    overflow:hidden;
+}
+#bili-live-card .content-card::after{
+    content:'';
+    position:absolute;
+    inset:0;
+    border:1px solid #E3E5E7;
+    border-radius:6px;
+    pointer-events:none;
+}
+#bili-live-card .cover{
+    position:relative;
+    flex:0 0 236px;
+    width:236px;
+    height:134px;
+    overflow:hidden;
+    background:linear-gradient(135deg,#e0e0e0 0%,#c0c0c0 100%);
+}
+#bili-live-card .status{
+    position:absolute;
+    top:6px;
+    right:6px;
+    width:44px;
+    height:20px;
+    border-radius:2px;
+    font-size:12px;
+    line-height:20px;
+    text-align:center;
+    color:#ffffff;
+}
+#bili-live-card .status.is-live{background:#ff6699;}
+#bili-live-card .status.is-offline{background:#b9b9b9;}
+#bili-live-card .status.is-stop{
+    width:56px;
+    background:#b9b9b9;
+}
+#bili-live-card .duration-shadow{
+    position:absolute;
+    right:0;
+    bottom:0;
+    left:0;
+    height:46px;
+    background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,0.5) 99.32%,rgba(0,0,0,0.5) 100%);
+}
+#bili-live-card .duration{
+    position:absolute;
+    right:11px;
+    bottom:8px;
+    font-size:13px;
+    line-height:1;
+    color:#ffffff;
+}
+#bili-live-card .online{
+    position:absolute;
+    bottom:6px;
+    left:8px;
+    display:flex;
+    gap:1.52px;
+    align-items:center;
+    color:#ffffff;
+}
+#bili-live-card .online-icon{
+    display:block;
+    width:20.48px;
+    height:20.48px;
+}
+#bili-live-card .online-count{
+    font-size:13px;
+    line-height:1;
+}
+#bili-live-card .info{
+    display:flex;
+    flex:1 1 auto;
+    flex-direction:column;
+    justify-content:space-between;
+    min-width:0;
+    padding:10px 16px 8px 16px;
+    background:#ffffff;
+}
+#bili-live-card .title{
+    font-size:${TITLE_FONT_SIZE}px;
+    line-height:20px;
+    color:#18191C;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+#bili-live-card .partition{
+    font-size:13px;
+    line-height:20px;
+    color:#9499A0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}`;
 
-	<!-- 内容卡片圆角裁剪 -->
-	<clipPath id="contentClip">
-		<rect x="80" y="68" width="${contentCardWidth}" height="134" rx="6" ry="6"/>
-	</clipPath>
-
-	<!-- 封面占位渐变 -->
-	<linearGradient id="coverPlaceholder" x1="0" y1="0" x2="1" y2="1">
-		<stop offset="0%" stop-color="#e0e0e0"/>
-		<stop offset="100%" stop-color="#c0c0c0"/>
-	</linearGradient>
-
-	<!-- 封面底部阴影渐变 -->
-	<linearGradient id="durationShadow" x1="0" y1="0" x2="0" y2="1">
-		<stop offset="0%" stop-color="#000000" stop-opacity="0"/>
-		<stop offset="99.32%" stop-color="#000000" stop-opacity="0.5"/>
-		<stop offset="100%" stop-color="#000000" stop-opacity="0.5"/>
-	</linearGradient>
-</defs>
-
-<!-- 外边框（1px，向四周扩展） -->
-<rect x="0.5" y="0.5" width="${cardWidth + 1}" height="${CARD_HEIGHT + 1}"
-      fill="none" stroke="#E3E5E7" stroke-width="1"/>
-
-<!-- 原内容整体平移 (1,1) -->
-<g transform="translate(1,1)">
-	<!-- 卡片背景 -->
-	<rect x="0" y="0" width="${cardWidth}" height="${CARD_HEIGHT}" fill="#ffffff"/>
-
-	<!-- 头像 -->
-	<circle cx="40" cy="40" r="24" fill="#cccccc"/>
-	${avatarImage}
-
-	<!-- 头部文字 -->
-	<text x="80" y="34" font-size="17" font-weight="bold" fill="#18191C">${escapeXml(upName)}</text>
-	<text x="80" y="54" font-size="13" fill="#9499A0">${escapeXml(headerTime)} · ${escapeXml(subTitle)}</text>
-
-	<!-- 内容卡片 -->
-	<g clip-path="url(#contentClip)">
-		<!-- 封面图 -->
-		<rect x="80" y="68" width="236" height="134" fill="url(#coverPlaceholder)"/>
-		${coverImage}
-		${liveStatusTag}
-
-		<!-- 封面右下角时长阴影遮罩 -->
-		<rect x="80" y="156" width="236" height="46" fill="url(#durationShadow)"/>
-
-		<!-- 时长文本 -->
-		${durationText}
-		${onlineCount}
-
-		<!-- 内容区域背景 -->
-		<rect x="316" y="68" width="${contentAreaWidth}" height="134" fill="#ffffff"/>
-
-		<!-- 标题与类型 -->
-		<text x="332" y="93" font-size="15" fill="#18191C">${escapeXml(title)}</text>
-		<text x="332" y="188" font-size="13" fill="#9499A0">${escapeXml(partition)}</text>
-	</g>
-
-	<!-- 内容卡片边框 -->
-	<rect x="80" y="68" width="${contentCardWidth}" height="134" rx="6" ry="6" fill="none"
-	      stroke="#E3E5E7" stroke-width="1"/>
-</g>
-</svg>`;
+    return { html, css, selector: '#bili-live-card' };
 }

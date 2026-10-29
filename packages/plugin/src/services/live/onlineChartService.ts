@@ -2,8 +2,9 @@
  * 同接变化图表服务
  *
  * 职责：
- * 1. 纯函数生成同接变化折线图 SVG（自适应宽度、分段着色、图例、
- *    直播开始标记），移植自外部验证过的 generateChart 实现
+ * 1. 纯函数生成同接变化折线图片段（自适应宽度、分段着色、图例、
+ *    直播开始标记），移植自外部验证过的 generateChart 实现；
+ *    折线依赖比例尺计算，故主体仍用 SVG 绘制，由浏览器截图输出
  * 2. 分段合成：直播内容历史 + 顶层标题/分区字段兜底合成最后一段，
  *    顶层字段与历史末段相同时不重复合成
  * 3. 组装纯图片消息（渲染一次，复用 base64 发多个目标）
@@ -20,9 +21,11 @@ import type {
     BiliOnlineSnapshot,
 } from '../../store/biliLiveRoomStore';
 import {
+    FRAGMENT_RENDER_TIMEOUT_MS,
+    type FragmentMarkup,
+    fragmentRenderService,
     RENDER_FONT_FAMILY,
-    svgRenderService,
-} from '../svgRenderService';
+} from '../fragmentRenderService';
 
 /** 图表最小宽度 */
 const CHART_MIN_WIDTH = 800;
@@ -151,12 +154,15 @@ function escapeXml(str: string): string {
 }
 
 /**
- * 生成同接变化折线图 SVG
+ * 生成同接变化折线图片段
+ *
+ * 折线/刻度/图例都依赖比例尺算出的坐标，主体仍由 SVG 绘制，
+ * 字体与页面留白则交给片段 CSS（不再写进 SVG 根属性）。
  * 快照不足 2 个数据点时返回 null（无法成线，调用方跳过）
  */
-export function generateOnlineChartSvg(
+export function generateOnlineChartMarkup(
     data: OnlineChartData,
-): string | null {
+): FragmentMarkup | null {
     const snapshots = data.onlineSnapshots ?? [];
     if (snapshots.length < 2) return null;
 
@@ -251,7 +257,7 @@ export function generateOnlineChartSvg(
     // 组装 SVG
     const lines: string[] = [];
     lines.push(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="${RENDER_FONT_FAMILY}">`,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`,
     );
     lines.push(`<rect width="100%" height="100%" fill="white"/>`);
 
@@ -350,7 +356,14 @@ export function generateOnlineChartSvg(
     });
 
     lines.push(`</svg>`);
-    return lines.join('\n');
+
+    return {
+        html: `<div id="online-chart">${lines.join('\n')}</div>`,
+        css: `html,body{margin:0;padding:0;}
+#online-chart{display:block;width:max-content;height:max-content;font-family:${RENDER_FONT_FAMILY};line-height:0;}
+#online-chart svg{display:block;}`,
+        selector: '#online-chart',
+    };
 }
 
 /** 图表文本摘要（渲染失败回退）：峰值/末值/采样点数 */
@@ -377,10 +390,15 @@ export async function buildOnlineChartImageMessage(
     data: OnlineChartData,
 ): Promise<OB11PostSendMsg['message'] | null> {
     try {
-        const svg = generateOnlineChartSvg(data);
-        if (!svg) return null;
+        const markup = generateOnlineChartMarkup(data);
+        if (!markup) return null;
 
-        const result = await svgRenderService.renderSvg(svg, true);
+        const result = await fragmentRenderService.renderFragment(
+            markup,
+            {
+                timeoutMs: FRAGMENT_RENDER_TIMEOUT_MS,
+            },
+        );
         if (!result.success || !result.imageBase64) {
             pluginState.logger.warn(
                 `同接图表渲染失败: ${result.message ?? '未知原因'}`,
