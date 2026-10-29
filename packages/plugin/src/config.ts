@@ -23,6 +23,7 @@ import {
     escapeHtml,
     FIELDS,
     getDefaultConfig,
+    isFieldVisible,
     resolveDisplayContent,
 } from 'shared';
 import type { PluginConfig } from './types';
@@ -207,10 +208,12 @@ export function buildSectionHtml(
 export function buildConfigSchema(
     ctx: NapCatPluginContext,
     loginStatus?: LoginStatus,
+    config: PluginConfig = DEFAULT_CONFIG,
 ): PluginConfigSchema {
     const values = getDisplayTokenValues(ctx);
     const visibleFields = FIELDS_ALL.filter(
-        (field) => field.scope !== 'webui',
+        (field) =>
+            field.scope !== 'webui' && isFieldVisible(field, config),
     );
     const items = visibleFields.map((field) =>
         toNapCatItem(ctx, field, values, loginStatus),

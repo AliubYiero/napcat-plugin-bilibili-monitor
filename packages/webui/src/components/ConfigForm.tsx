@@ -4,7 +4,7 @@ import type {
     PluginConfig,
     ValueFieldDescriptor,
 } from 'shared';
-import { FIELDS } from 'shared';
+import { FIELDS, isFieldVisible } from 'shared';
 import BooleanField from './configFields/BooleanField';
 import {
     type ConfigGroup,
@@ -181,7 +181,11 @@ export default function ConfigForm({
                         </p>
                     )}
                     <div className="space-y-5">
-                        {group.fields.map(renderField)}
+                        {group.fields
+                            .filter((field) =>
+                                isFieldVisible(field, config),
+                            )
+                            .map(renderField)}
                     </div>
                 </div>
             ))}

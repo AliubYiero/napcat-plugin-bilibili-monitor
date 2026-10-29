@@ -66,6 +66,13 @@ FIELDS ──┬─→ PluginConfig         (类型, 编译期键集一致)
     - 宿主把 `html` 内容直接注入 DOM, 且不会为插件字符串生成 Tailwind `dark:` 规则; 故暗色用 `.dark` / `[data-theme="dark"]` 祖先选择器跟随面板主题 class, 不用 `prefers-color-scheme`。
     - 登录状态块由 `FIELDS` 中的 `login` 描述符定位 (当前位于「B 站账号」section 之后), 不再硬编码插入位置。
 
+## 条件可见 (showWhen)
+
+- 描述符可选 `showWhen: { key, equals }`: 仅当 `config[key] === equals` 时才渲染该字段, 用于「父开关关掉后子选项无意义」的从属项 (如 `dynSeparateImages` 依赖 `dynCard`)。
+- 【必须】`showWhen` 只影响呈现: 隐藏的字段照常进 `PluginConfig`、照常清洗、照常落盘, 隐藏期间其值保持不变; 不要用它代替 `sanitizeConfig` 的语义判断。
+- 【必须】判定统一走 `shared` 的 `isFieldVisible(field, config)`, 两侧渲染器 (WebUI `ConfigForm` / 原生面板 `buildConfigSchema`) 各调用一次, 不各写一套比较逻辑。
+- 原生面板的 Schema 由 `plugin_config_controller` 在每次打开配置界面时重建 (`buildConfigSchema(ctx, loginStatus, config)`), 故显示 / 隐藏会跟随当前配置生效。
+
 ## 运行时数据只进展示块
 
 Schema 中允许出现运行时数据 (登录状态、运行统计等), 但只允许进入 `display` / `login` 展示块, **不得进入可保存配置项**:
@@ -105,6 +112,7 @@ Schema 中允许出现运行时数据 (登录状态、运行统计等), 但只�
 - [ ] 需要归入新分组时: 在 `FIELDS` 中插入 `section` 分隔行, 不新增描述符字段
 - [ ] 确认 `sanitizeConfig` 对该 kind 的既有规则已覆盖语义 (数值区间用 `min`/`max`, 不写自定义分支)
 - [ ] 若语义含默认值选择 (尤其启用类开关): 在 `CONTEXT.md` 与 ADR 中声明
+- [ ] 从属字段 (只在某个开关开启时才有意义) 用 `showWhen` 声明依赖, 不要拆成两个互不相干的开关
 - [ ] 需要 ctx / 运行时数据时: 只加 `display` / `login` 展示块, 并保持参数注入
 - [ ] 仅布局 / 展示的 kind (`section` / `display` / `login`) 必须无 key, 不进 `PluginConfig`, 不参与 `sanitizeConfig`
 

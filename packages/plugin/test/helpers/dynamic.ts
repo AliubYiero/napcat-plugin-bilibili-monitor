@@ -15,15 +15,19 @@
  * module_dynamic.desc / major 与 orig, 其余皆为满足类型的噪音。
  */
 import type {
+    AdditionalContent,
     ArchiveContent,
     BiliDynamic,
+    CoursesContent,
     DescInfo,
     MajorContent,
     ModuleDynamic,
     OpusContent,
     Picture,
+    ReserveInfo,
     RichTextNode,
     RichTextPicture,
+    TopicInfo,
 } from '../../src/store/BiliDynamic.type';
 
 // ==================== 样本工厂主入口 ====================
@@ -48,6 +52,12 @@ export interface DynOverrides {
     orig?: BiliDynamic | null;
     /** basic.jump_url */
     basicJumpUrl?: string;
+    /** 动作文案 (module_author.pub_action), 如 `发布了课程` */
+    pubAction?: string;
+    /** 话题 (module_dynamic.topic) */
+    topic?: TopicInfo | null;
+    /** 附加内容 (module_dynamic.additional), 如直播预约 */
+    additional?: AdditionalContent | null;
 }
 
 /** 构造一条动态样本, 覆盖项之外一律取中性值 */
@@ -77,6 +87,7 @@ export function makeDynamic(o: DynOverrides = {}): BiliDynamic {
                 ...NOISE_AUTHOR,
                 name: o.author ?? '',
                 pub_ts: String(o.pubTs ?? 0),
+                pub_action: o.pubAction ?? '',
             },
             module_more: null,
             module_dispute: null,
@@ -93,10 +104,98 @@ export function makeDynamic(o: DynOverrides = {}): BiliDynamic {
 
 function makeModuleDynamic(o: DynOverrides): ModuleDynamic {
     return {
-        topic: null,
+        topic: o.topic ?? null,
         desc: o.desc ?? null,
         major: o.major ?? null,
-        additional: null,
+        additional: o.additional ?? null,
+    };
+}
+
+/** 话题样本 (module_dynamic.topic 的覆盖项) */
+export function topicInfo(
+    name: string,
+    jumpUrl = 'https://m.bilibili.com/topic-detail',
+): TopicInfo {
+    return { id: '1350509', name, jump_url: jumpUrl };
+}
+
+/** 直播预约样本 (module_dynamic.additional 的覆盖项) */
+export function reserveAdditional(o: {
+    title?: string;
+    desc1?: string;
+    desc2?: string;
+    desc3?: string | null;
+    buttonText?: string;
+    disable?: number;
+}): AdditionalContent {
+    const reserve: ReserveInfo = {
+        title: o.title ?? '',
+        desc1: {
+            text: o.desc1 ?? '',
+            style: 0,
+            jump_url: '',
+            icon_url: '',
+            visible: false,
+        },
+        desc2: {
+            text: o.desc2 ?? '',
+            style: 0,
+            jump_url: '',
+            icon_url: '',
+            visible: true,
+        },
+        desc3:
+            o.desc3 === undefined || o.desc3 === null
+                ? null
+                : {
+                      text: o.desc3,
+                      style: 0,
+                      jump_url: '',
+                      icon_url: '',
+                      visible: true,
+                  },
+        premiere: null,
+        badge_text: '',
+        jump_url: 'https://www.bilibili.com/h5/live-reservation',
+        button: {
+            type: 0,
+            jump_style: null,
+            jump_url: '',
+            check: {
+                icon_url: '',
+                text: '已预约',
+                interactive: null,
+                bg_style: 0,
+                toast: '',
+                disable: 0,
+            },
+            uncheck: {
+                icon_url:
+                    'https://i0.hdslb.com/bfs/album/reserve.png',
+                text: o.buttonText ?? '预约',
+                interactive: null,
+                bg_style: 0,
+                toast: '',
+                disable: o.disable ?? 0,
+            },
+            status: 0,
+            click_type: 0,
+        },
+        rid: 5846252,
+        reserve_total: 287,
+        state: 0,
+        stype: 0,
+        up_mid: '1550656130',
+    };
+    return {
+        type: 'ADDITIONAL_TYPE_RESERVE',
+        goods: null,
+        vote: null,
+        common: null,
+        match: null,
+        ugc: null,
+        reserve,
+        upower_lottery: null,
     };
 }
 
@@ -133,11 +232,13 @@ export function textNode(text: string): RichTextNode {
 /**
  * 表情节点
  * 键取 emoji.text; gif 缺失时回退 icon_url (由 fallbackIcon 控制)
+ * size 1 为行内小表情, 2 为独立大字表情
  */
 export function emojiNode(
     key: string,
     url: string,
     fallbackIcon?: string,
+    size = 1,
 ): RichTextNode {
     return {
         ...NOISE_NODE,
@@ -146,6 +247,7 @@ export function emojiNode(
         orig_text: key,
         emoji: {
             ...NOISE_EMOJI,
+            size,
             text: key,
             gif_url: fallbackIcon === undefined ? url : '',
             icon_url: fallbackIcon ?? '',
@@ -224,6 +326,40 @@ export function archiveMajor(o: {
     };
 }
 
+/** 课程副内容 (发布了课程 / 更新了课程 同一形态) */
+export function coursesMajor(o: {
+    title?: string;
+    subTitle?: string;
+    /** 状态栏, 如 `已完结 | 共67课时`; null 表示没有 */
+    desc?: string | null;
+    cover?: string;
+    jumpUrl?: string;
+}): MajorContent {
+    const courses: CoursesContent = {
+        id: '',
+        cover: o.cover ?? '',
+        jump_url: o.jumpUrl ?? '',
+        title: o.title ?? '',
+        sub_title: o.subTitle ?? '',
+        desc: o.desc ?? null,
+        badge: {
+            icon_url: '',
+            text: '课堂',
+            bg_color: '',
+            color: '',
+        },
+        show_desc_icon: 0,
+        aid: '0',
+        enable_preview: 0,
+    };
+    return {
+        type: 'MAJOR_TYPE_COURSES',
+        none: null,
+        blocked: null,
+        courses,
+    };
+}
+
 /** 直播推荐副内容 (live_rcmd 为 JSON 字符串) */
 export function liveRcmdMajor(o: {
     roomId?: number;
@@ -231,6 +367,8 @@ export function liveRcmdMajor(o: {
     parentAreaName?: string;
     areaName?: string;
     cover?: string;
+    /** 看过人数文案, 如 `420人看过` */
+    watchedText?: string;
     /** 传入非法 JSON 以覆盖解析失败分支 */
     rawOverride?: string;
 }): MajorContent {
@@ -251,6 +389,11 @@ export function liveRcmdMajor(o: {
                 area_name: o.areaName ?? '',
                 parent_area_id: 0,
                 parent_area_name: o.parentAreaName ?? '',
+                watched_show: {
+                    num: 0,
+                    text_small: '',
+                    text_large: o.watchedText ?? '',
+                },
             },
             live_record_info: null,
         });
@@ -258,7 +401,7 @@ export function liveRcmdMajor(o: {
         type: 'MAJOR_TYPE_LIVE_RCMD',
         none: null,
         blocked: null,
-        live_rcmd: raw,
+        live_rcmd: { reserve_type: 0, content: raw },
     };
 }
 

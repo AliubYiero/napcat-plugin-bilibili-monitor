@@ -16,16 +16,16 @@ import {
 } from '../../src/utils/format';
 
 describe('formatTime', () => {
-    it('按东八区输出 YYYY/M/D HH:mm:ss, 月日不补零', () => {
+    it('按东八区输出 YYYY/MM/DD HH:mm:ss, 月日补零', () => {
         // 2024-01-01T00:00:00Z
-        expect(formatTime(1704067200000)).toBe('2024/1/1 08:00:00');
+        expect(formatTime(1704067200000)).toBe('2024/01/01 08:00:00');
         // 2025-01-01T00:00:00Z
-        expect(formatTime(1735689600000)).toBe('2025/1/1 08:00:00');
+        expect(formatTime(1735689600000)).toBe('2025/01/01 08:00:00');
     });
 
     it('时分秒补零', () => {
         // 2024-03-04T20:05:06Z, 东八区为次日 04:05:06
-        expect(formatTime(1709582706000)).toBe('2024/3/5 04:05:06');
+        expect(formatTime(1709582706000)).toBe('2024/03/05 04:05:06');
     });
 });
 

@@ -29,6 +29,8 @@ const DEFAULTS = {
         'offline_area_changed',
     ],
     mentionGroupSize: 10,
+    dynCard: true,
+    dynSeparateImages: true,
 };
 
 describe('sanitizeConfig 非对象输入', () => {

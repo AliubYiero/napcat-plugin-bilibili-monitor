@@ -122,16 +122,17 @@ describe('parseBiliDynamic 转发动态', () => {
         expect(r.origCard?.images).toEqual(['https://orig-cover']);
     });
 
-    it('转发类型但缺原动态时降级兜底, 不抛异常', () => {
+    it('转发类型但缺原动态时标注已删除, 不抛异常', () => {
         const r = parseBiliDynamic(
             makeDynamic({
                 type: 'DYNAMIC_TYPE_FORWARD',
                 desc: desc('转发语'),
             }),
         );
-        expect(r.kind).toBe('fallback');
+        expect(r.kind).toBe('forward');
         expect(r.separator).toBeNull();
         expect(r.origCard).toBeNull();
+        expect(r.texts).toEqual(['转发语', '原动态已删除']);
     });
 });
 

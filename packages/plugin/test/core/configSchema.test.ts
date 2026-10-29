@@ -11,7 +11,12 @@ import type {
     NapCatPluginContext,
     PluginConfigItem,
 } from 'napcat-types/napcat-onebot/network/plugin/types';
-import type { LoginStatus, SectionFieldDescriptor } from 'shared';
+import type {
+    LoginStatus,
+    PluginConfig,
+    SectionFieldDescriptor,
+} from 'shared';
+import { getDefaultConfig } from 'shared';
 import { describe, expect, it } from 'vitest';
 import {
     buildConfigSchema,
@@ -81,13 +86,16 @@ const NapCatConfig = {
     combine: (...items: PluginConfigItem[]) => items,
 };
 
-function buildSchema(loginStatus?: LoginStatus) {
+function buildSchema(
+    loginStatus?: LoginStatus,
+    config: PluginConfig = getDefaultConfig(),
+) {
     const ctx = {
         pluginName: 'napcat-plugin-bilibili-monitor',
         pluginManager: { getPluginInfo: () => undefined },
         NapCatConfig,
     } as unknown as NapCatPluginContext;
-    return buildConfigSchema(ctx, loginStatus);
+    return buildConfigSchema(ctx, loginStatus, config);
 }
 
 const LOGGED_IN: LoginStatus = {
@@ -190,6 +198,23 @@ describe('buildConfigSchema 分组布局', () => {
         expect(
             buildSchema().some((item) => item.key === 'triggerModes'),
         ).toBe(false);
+    });
+});
+
+describe('buildConfigSchema 条件可见', () => {
+    it('动态卡片开启时渲染独立发送附图', () => {
+        const keys = buildSchema().map((item) => item.key);
+        expect(keys).toContain('dynCard');
+        expect(keys).toContain('dynSeparateImages');
+    });
+
+    it('动态卡片关闭时隐藏独立发送附图', () => {
+        const keys = buildSchema(undefined, {
+            ...getDefaultConfig(),
+            dynCard: false,
+        }).map((item) => item.key);
+        expect(keys).toContain('dynCard');
+        expect(keys).not.toContain('dynSeparateImages');
     });
 });
 

@@ -144,7 +144,7 @@ async function runFetchAndPush(
         for (const item of news) {
             if (shouldAbort()) return;
             const parsed = parseBiliDynamic(item);
-            await pushDynToTargets(parsed, uid, monitor.to);
+            await pushDynToTargets(parsed, uid, monitor.to, item);
             await sleep(PUSH_INTERVAL_MS);
         }
     } catch (err) {

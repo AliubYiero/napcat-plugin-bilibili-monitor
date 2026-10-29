@@ -124,16 +124,18 @@ async function ensureServer(port: number): Promise<ServerHandle> {
         shell: process.platform === 'win32',
     });
 
-    let spawnError: Error | null = null;
+    // 用持有对象承载 spawn 错误: 回调赋值不会被控制流分析追踪,
+    // 直接写 let 变量会让 `if (spawnError)` 分支被推断成 never。
+    const spawnState: { error: Error | null } = { error: null };
     child.on('error', (err) => {
-        spawnError = err;
+        spawnState.error = err;
     });
 
     const startedAt = Date.now();
     while (Date.now() - startedAt < START_TIMEOUT_MS) {
-        if (spawnError) {
+        if (spawnState.error) {
             throw new Error(
-                `启动上游服务失败: ${spawnError.message}\n` +
+                `启动上游服务失败: ${spawnState.error.message}\n` +
                     '请手动进入 napcat-help-generate 目录执行 pnpm start 后重试',
             );
         }

@@ -71,6 +71,19 @@ export type ConfigFieldKind =
  */
 export type FieldScope = 'webui' | 'panel' | 'both';
 
+/**
+ * 字段的展示前提: 仅当 `config[key] === equals` 时才显示。
+ *
+ * 【必须】只影响呈现。带 key 的字段即便当前隐藏, 仍清洗、仍落盘、
+ * 仍出现在 `PluginConfig` 里; 隐藏不改变任何语义 (见 config-pattern)。
+ */
+export interface FieldVisibilityRule {
+    /** 依赖的配置项 */
+    key: keyof PluginConfig;
+    /** 该配置项等于此值时显示 */
+    equals: boolean | number | string;
+}
+
 interface FieldBase {
     /** 展示标签 */
     label: string;
@@ -78,6 +91,8 @@ interface FieldBase {
     description?: string;
     /** 可见范围, 缺省为 both */
     scope?: FieldScope;
+    /** 展示前提 (依赖另一个配置项), 缺省为始终显示 */
+    showWhen?: FieldVisibilityRule;
 }
 
 export interface BooleanFieldDescriptor extends FieldBase {
@@ -185,6 +200,20 @@ export type ConfigLayoutField =
 /** 描述符统一类型 */
 export type ConfigField = ConfigValueField | ConfigLayoutField;
 
+/**
+ * 字段在当前配置下是否可见 (只看 `showWhen`, 不看 `scope`)
+ *
+ * `scope` 由各侧渲染器自己过滤 (webui / panel), 本函数只管「依赖另一项」。
+ */
+export function isFieldVisible(
+    field: ConfigField,
+    config: PluginConfig,
+): boolean {
+    const rule = 'showWhen' in field ? field.showWhen : undefined;
+    if (!rule) return true;
+    return (config[rule.key] as unknown) === rule.equals;
+}
+
 // ==================== 域类型 ====================
 
 /**
@@ -261,6 +290,14 @@ export interface PluginConfig {
     dynPollIntervalSeconds: number;
     /** 需要推送的变化类型; 空数组表示不推送任何变化 */
     pushTypes: PushType[];
+    /**
+     * 动态是否以卡片图片推送; 关闭时回退纯文本, 渲染失败时同样回退。
+     */
+    dynCard: boolean;
+    /**
+     * 卡片推送时是否把附图另发一条纯图片消息 (见 CONTEXT.md「附图消息段」)。
+     */
+    dynSeparateImages: boolean;
     /** 开播 @全体成员时每组 @ 的人数 */
     mentionGroupSize: number;
 }
@@ -363,6 +400,23 @@ export const FIELDS = [
         default: 300,
         min: 1,
         step: 1,
+    },
+    {
+        key: 'dynCard',
+        kind: 'boolean',
+        label: '动态卡片推送',
+        description:
+            '开启后动态以卡片图片推送; 关闭或渲染失败时回退纯文本',
+        default: true,
+    },
+    {
+        key: 'dynSeparateImages',
+        kind: 'boolean',
+        label: '独立发送附图',
+        description:
+            '卡片推送时, 存在附图则额外发送一条纯图片消息; 关闭后附图只出现在卡片内',
+        default: true,
+        showWhen: { key: 'dynCard', equals: true },
     },
 ] as const satisfies readonly ConfigField[];
 

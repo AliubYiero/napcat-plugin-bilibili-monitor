@@ -45,7 +45,7 @@ packages/plugin   插件后端 (发布物)
   src/handlers/{live,dyn,user}/        执行层 handler (live 下有 online/ 中间层)
   src/handlers/help/                   帮助结构化产物 (helpData.generated.ts, 生成物)
   scripts/generateHelp/                帮助生成脚本 (权威源 cmds/)
-  scripts/renderPreview/               生图预览 (本地 mock /render/fragment + 样本矩阵, 产物落 .scratch/)
+  scripts/renderPreview/               生图预览 (本地 mock /render/fragment + 样本矩阵, 产物落 .scratch/; dyn.ts 为动态卡片预览)
   types/napcat-types/                  上游类型垫片 (手工抄录, 勿当业务代码改)
   test/                                vitest 单测 (与 src 纯函数/store 模块对应)
 packages/webui    React SPA (独立构建, 单文件 HTML)
@@ -79,6 +79,7 @@ pnpm lint                    # biome check (全仓 TS; 忽略类型垫片、*.ge
 pnpm dev:webui               # WebUI 前端开发服务器 (实时预览)
 pnpm help:generate           # 重建帮助产物 (产物入库)
 pnpm render:preview          # 生图预览: 卡片/图表样本渲染到 .scratch/render-preview/ (本地 mock 宿主, 不连 NapCat)
+pnpm render:preview:dyn      # 动态卡片生图预览: 渲染到 .scratch/render-preview-dyn/ (首次联网抓快照, --refresh 重抓)
 
 pnpm deploy                  # 构建后热部署 + 重载 (需 NapCat 端启用 napcat-plugin-debug)
 pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆盖远程正式插件
@@ -122,7 +123,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 
 **配置** ([config-pattern](docs/config-pattern.md))
 - 【必须】新增/修改配置项只改 `packages/shared/src/config.ts` 的 `FIELDS` 描述符一处 (类型/默认值/清洗/原生面板/WebUI 表单随之派生)。
-- 【必须】配置字段集固定为 `adminUsers` / `triggerModes` / `pollIntervalSeconds` / `dynPollIntervalSeconds` / `pushTypes` / `mentionGroupSize`; 不含插件启停与指令前缀 (宿主职责 / 内部常量 `COMMAND_PREFIX = '#bili'`)。仅布局/展示的 `section` / `display` / `login` 不含 key、不落盘、不进 `PluginConfig`。
+- 【必须】配置字段集固定为 `adminUsers` / `triggerModes` / `pollIntervalSeconds` / `dynPollIntervalSeconds` / `pushTypes` / `mentionGroupSize` / `dynCard` / `dynSeparateImages` (8 项, 见 ADR 0010 与 0016); 不含插件启停与指令前缀 (宿主职责 / 内部常量 `COMMAND_PREFIX = '#bili'`)。仅布局/展示的 `section` / `display` / `login` 不含 key、不落盘、不进 `PluginConfig`。
 - 【必须】一切外部输入 (磁盘、WebUI、旧配置迁移) 的配置写回必经 `sanitizeConfig`; `updateConfig` 仅限内部可信调用方。
 - 【必须】清洗是纯函数且不抛错: 类型不符回退默认, 数值超区间夹到 `min`/`max` (注意 `0` 会被夹到 `min`, 不是回退默认)。
 - 【必须】描述符是 ctx-free 纯数据; 需要 ctx 的 Schema 映射必须参数注入 (`buildConfigSchema(ctx, loginStatus)`), 禁止静态 import 业务模块。
@@ -274,7 +275,7 @@ if (event.post_type !== EventType.MESSAGE) return;  // 只处理消息事件
 - **日志**: 统一 `pluginState.logger` / `ctx.logger`, 方法为 `log`/`debug`/`info`/`warn`/`error`。
 - **生成物**: `*.generated.ts` 与 `src/assets/*.png` 一律由 `pnpm help:generate` 产出并提交, 禁止手改。
 - **外部渲染依赖**: 卡片与同接图表渲染依赖插件 [napcat-plugin-browser-center](https://github.com/AliubYiero/napcat-plugin-browser-center) (默认端口 6099, 接口 `/render/fragment`); 业务侧只产出 `{html, css, selector}` 片段, 由宿主截取元素边框盒成图。宿主字体栈首选思源黑体 (Noto Sans CJK SC), 缺失只影响字形不影响宽度。渲染不可用/失败时自动回退纯文本。
-- **渲染后端单一**: 只保留 `fragmentRenderService`, 不得再加回 SVG 渲染或引入第二后端; 宽度靠 CSS 自适应 (700–1000), 禁止再向宿主请求文本度量来决定宽度。
+- **渲染后端单一**: 只保留 `fragmentRenderService`, 不得再加回 SVG 渲染或引入第二后端; 宽度靠 CSS 决定 (直播卡 700–1000 自适应, 动态卡固定 702), 禁止再向宿主请求文本度量来决定宽度。
 - **二维码依赖**: `qrcode` 的 `browser` 字段会把默认入口换成 `lib/browser.js` (无 `toFile`), 插件侧必须从 `qrcode/lib/server.js` 引入并补本地类型 (`src/qrcodeServer.d.ts`); 否则打包后扫码登录报 "QRCode.toFile is not a function"。
 - **禁止 emoji**: 代码中不使用 Unicode emoji 字符。需要装饰性输出时用颜文字, 例如:
   ```ts

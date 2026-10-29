@@ -2,6 +2,8 @@
  * 动态推送服务
  *
  * 输入解析后的 ParsedDyn + 目标列表，组装消息段并发送：
+ * - 卡片路径 (dynCard 开启): 摘要 + 链接 + 卡片图, 有外层附图时
+ *   再补一条纯图片消息; 渲染失败或开关关闭回退纯文本
  * - 普通动态: 单段落，文本段后跟该段配图
  * - 转发动态: 两段落，「转发语 + 其配图」在前，分隔线后接
  *   「原动态文本 + 其配图」
@@ -15,11 +17,14 @@ import type {
     OB11PostSendMsg,
 } from 'napcat-types/napcat-onebot';
 import { pluginState } from '../../core/state';
+import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import type { BiliDynamicMonitorToInfo } from '../../store/biliDynMonitorStore';
 import { BiliLiveMonitorStore } from '../../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../../store/biliLiveRoomStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 import { buildChangeMessage } from '../live/pushCardService';
+import { buildDynCardModel, type DynCardModel } from './dynCardModel';
+import { renderDynCard } from './dynCardService';
 import type { ParsedDyn } from './parserService';
 
 /**
@@ -150,34 +155,156 @@ export function buildDynMessage(
     return segments;
 }
 
+/** 首行摘要: 复用解析结果, 缺内容标题时补「标题」 */
+function buildHeadlineLine(
+    dyn: ParsedDyn,
+    model: DynCardModel,
+): string {
+    const title = (model.title || model.media?.title || '').trim();
+    if (!title || dyn.headline.includes(title)) return dyn.headline;
+    return `${dyn.headline} 「${title}」`;
+}
+
+/** 卡片消息: 首行摘要 + 链接 + 卡片图 */
+function buildCardMessage(
+    dyn: ParsedDyn,
+    model: DynCardModel,
+    imageBase64: string,
+): OB11PostSendMsg['message'] {
+    const lines = [buildHeadlineLine(dyn, model)];
+    if (model.jumpUrl) lines.push(model.jumpUrl);
+    return [
+        {
+            type: 'text' as OB11MessageDataType.text,
+            data: { text: lines.join('\n') },
+        } as OB11MessageData,
+        {
+            type: 'image' as OB11MessageDataType.image,
+            data: { file: `base64://${imageBase64}` },
+        } as OB11MessageData,
+    ];
+}
+
+/**
+ * 卡片路径的消息列表 (纯函数, 供预览脚本复用)
+ *
+ * 第一条是「摘要 + 链接 + 卡片图」, 第二条是外层附图 (纯图片段,
+ * 无文字); 没有外层附图、或调用方关掉「独立发送附图」时只有一条。
+ * @param imageBase64 已渲染好的卡片图
+ * @param separateImages 是否额外发一条纯图片消息 (配置 `dynSeparateImages`)
+ */
+export function buildDynCardMessages(
+    dyn: ParsedDyn,
+    model: DynCardModel,
+    imageBase64: string,
+    separateImages = true,
+): OB11PostSendMsg['message'][] {
+    const messages = [buildCardMessage(dyn, model, imageBase64)];
+    if (!separateImages) return messages;
+
+    const urls = model.allImages
+        .map((image) => image.url)
+        .filter((url) => url.length > 0);
+    if (urls.length > 0) {
+        messages.push(toImageSegments(urls));
+    }
+    return messages;
+}
+
+/**
+ * 组装一条动态的全部投递消息
+ *
+ * - 卡片路径 (`dynCard` 开启且渲染成功): 卡片消息 + 附图消息段
+ *   (外层附图另发一条纯图片消息, 无文字; 转发动态只发外层附图)
+ * - 回退路径: 纯文本消息 (`buildDynMessage`), 可能为空数组
+ * @param dyn 解析后的动态
+ * @param item 原始动态条目, 缺失时无法出卡片, 直接走回退
+ */
+export async function buildDynDelivery(
+    dyn: ParsedDyn,
+    item: BiliDynamic | null = null,
+): Promise<OB11PostSendMsg['message'][]> {
+    if (item && pluginState.config.dynCard === true) {
+        try {
+            const model = buildDynCardModel(item);
+            const imageBase64 = await renderDynCard(model);
+            if (imageBase64) {
+                return buildDynCardMessages(
+                    dyn,
+                    model,
+                    imageBase64,
+                    pluginState.config.dynSeparateImages !== false,
+                );
+            }
+        } catch (err) {
+            pluginState.logger.error(
+                `(；′⌒\`) 动态卡片构建失败, 回退纯文本 (id=${dyn.id}):`,
+                err,
+            );
+        }
+    }
+
+    const fallback = buildDynMessage(dyn);
+    return fallback ? [fallback] : [];
+}
+
 /**
  * 将一条解析后的动态推送到目标列表
  * LIVE_RCMD 逐目标判断是否复用直播开播卡片
+ * 非 LIVE_RCMD 的卡片每轮只渲染一次, 所有目标复用同一份消息段
  */
 export async function pushDynToTargets(
     dyn: ParsedDyn,
     hostUid: string,
     targets: BiliDynamicMonitorToInfo[],
+    item: BiliDynamic | null = null,
 ): Promise<void> {
+    if (targets.length === 0) return;
+
+    // 卡片只渲染一次, 所有目标复用; LIVE_RCMD 用到时才渲染 (多数情况走直播卡)
+    let delivered: OB11PostSendMsg['message'][] | null =
+        dyn.kind === 'live'
+            ? null
+            : await buildDynDelivery(dyn, item);
+    const getDelivered = async (): Promise<
+        OB11PostSendMsg['message'][]
+    > => {
+        delivered ??= await buildDynDelivery(dyn, item);
+        return delivered;
+    };
+
     for (const toInfo of targets) {
         try {
-            let message: OB11PostSendMsg['message'] | null = null;
-
-            if (dyn.kind === 'live') {
+            if (
+                dyn.kind === 'live' &&
+                isLiveMonitored(hostUid, toInfo)
+            ) {
                 // 该目标已在 live store 监听该主播 → 由直播推送负责
-                if (isLiveMonitored(hostUid, toInfo)) {
-                    pluginState.logger.debug(
-                        `目标 ${toInfo.type}:${toInfo.id} 已监听直播, 跳过 LIVE_RCMD 动态 (uid=${hostUid})`,
+                pluginState.logger.debug(
+                    `目标 ${toInfo.type}:${toInfo.id} 已监听直播, 跳过 LIVE_RCMD 动态 (uid=${hostUid})`,
+                );
+                continue;
+            }
+            if (dyn.kind === 'live') {
+                // 优先用直播开播卡片; 缺房间基线时退回动态卡片 (直播载体卡)
+                const message = await buildLiveCardForDyn(hostUid);
+                if (message) {
+                    await sendReplyByToInfo(
+                        pluginState.ctx,
+                        toInfo,
+                        message,
                     );
                     continue;
                 }
-                message = await buildLiveCardForDyn(hostUid);
-            } else {
-                message = buildDynMessage(dyn);
             }
 
-            if (!message) continue;
-            await sendReplyByToInfo(pluginState.ctx, toInfo, message);
+            for (const message of await getDelivered()) {
+                await sendReplyByToInfo(
+                    pluginState.ctx,
+                    toInfo,
+                    message,
+                );
+            }
         } catch (err) {
             pluginState.logger.error(
                 `推送动态到 ${toInfo.type}:${toInfo.id} 失败:`,

@@ -3,11 +3,11 @@
  * 供消息渲染 (纯文本回退 / 卡片图片) 共用
  */
 
-/** 格式化时间: YYYY/M/D HH:mm:ss */
+/** 格式化时间: YYYY/MM/DD HH:mm:ss */
 export function formatTime(timestamp: number): string {
     const d = new Date(timestamp);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /** 格式化时长: HH:MM:SS */

@@ -7,12 +7,13 @@
  */
 
 import type {
+    ArticleContent,
     BiliDynamic,
     DescInfo,
     LiveRcmdContent,
     RichTextNode,
 } from '../../store/BiliDynamic.type';
-import { formatArea, roomUrl } from '../../utils/format';
+import { formatArea, formatTime, roomUrl } from '../../utils/format';
 
 // ==================== 解析结果结构 ====================
 
@@ -39,6 +40,10 @@ export interface ParsedDyn {
         | 'text'
         | 'video'
         | 'article'
+        | 'music'
+        | 'courses'
+        | 'pgc'
+        | 'ugc_season'
         | 'live'
         | 'fallback';
     /** 头部行: `[YYYY/MM/DD hh:mm:ss] 「作者」 发送了动态` 等 */
@@ -79,11 +84,9 @@ function normalizeUrl(url: string): string {
     return url;
 }
 
-/** 时间戳 → [YYYY/MM/DD hh:mm:ss] */
-function formatDynTime(pubTs: number): string {
-    const d = new Date(pubTs * 1000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `[${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}]`;
+/** 时间戳 → [YYYY/MM/DD hh:mm:ss]（时间格式与全项目统一） */
+function renderTimeTag(pubTs: number): string {
+    return `[${formatTime(pubTs * 1000)}]`;
 }
 
 /** 表情文本 → 图片 URL 映射（gif 优先, 回退静态图标） */
@@ -199,23 +202,27 @@ export function parseBiliDynamic(item: BiliDynamic): ParsedDyn {
     const major = dynamicModule?.major ?? null;
     const pubTs = Number(author?.pub_ts ?? 0);
     const name = author?.name ?? '';
-    const timeText = formatDynTime(pubTs);
+    const timeText = renderTimeTag(pubTs);
 
-    // 转发动态：转发内容 + 分隔线 + 原动态
-    if (item.type === 'DYNAMIC_TYPE_FORWARD' && item.orig) {
-        const orig = parseOrigCard(item.orig);
+    // 转发动态：转发内容 + 分隔线 + 原动态; 原动态已删时只留一行提示
+    if (item.type === 'DYNAMIC_TYPE_FORWARD') {
+        const orig = item.orig ? parseOrigCard(item.orig) : null;
         const body = pickBody(dynamicModule?.desc);
         const nodes = body.nodes;
+        const texts = [stripPictureNodes(body.text, nodes)].filter(
+            (t) => t.length > 0,
+        );
+        if (!orig) {
+            texts.push('原动态已删除');
+        }
         return {
             id: item.id_str,
             kind: 'forward',
             headline: `${timeText} 「${name}」 转发了动态`,
-            texts: [stripPictureNodes(body.text, nodes)].filter(
-                (t) => t.length > 0,
-            ),
+            texts,
             emojiMap: extractEmojiMap(nodes),
             images: extractRichTextPics(nodes),
-            separator: FORWARD_SEPARATOR,
+            separator: orig ? FORWARD_SEPARATOR : null,
             origCard: orig,
             // 转发动态无 OPUS jump_url, 手动拼接
             jumpUrl: buildDynJumpUrl(item.id_str),
@@ -228,7 +235,9 @@ export function parseBiliDynamic(item: BiliDynamic): ParsedDyn {
         item.type === 'DYNAMIC_TYPE_LIVE_RCMD' ||
         major?.type === 'MAJOR_TYPE_LIVE_RCMD'
     ) {
-        const playInfo = parseLiveRcmd(major?.live_rcmd ?? null);
+        const playInfo = parseLiveRcmd(
+            major?.live_rcmd?.content ?? null,
+        );
         const title = playInfo?.title ?? '';
         const jumpUrl = roomUrl(playInfo?.room_id);
         return {
@@ -301,9 +310,157 @@ export function parseBiliDynamic(item: BiliDynamic): ParsedDyn {
         };
     }
 
+    // 合集更新（UGC_SEASON）: 载荷与视频档案同构, 差异只在文案
+    if (
+        item.type === 'DYNAMIC_TYPE_UGC_SEASON' ||
+        major?.type === 'MAJOR_TYPE_UGC_SEASON'
+    ) {
+        const season = major?.ugc_season ?? null;
+        const title = season?.title ?? '';
+        const desc = cleanText(season?.desc ?? '');
+        const jumpUrl = season?.bvid
+            ? `https://www.bilibili.com/video/${season.bvid}`
+            : normalizeUrl(season?.jump_url || '') ||
+              buildDynJumpUrl(item.id_str);
+        const texts: string[] = [];
+        if (title) texts.push(`标题: ${title}`);
+        if (desc) texts.push(`简介: ${desc}`);
+        if (season?.duration_text)
+            texts.push(`时长: ${season.duration_text}`);
+        if (season?.badge?.text)
+            texts.push(`合集: ${season.badge.text}`);
+        return {
+            id: item.id_str,
+            kind: 'ugc_season',
+            headline: `${timeText} 「${name}」 更新了合集`,
+            texts,
+            emojiMap: {},
+            images: season?.cover ? [season.cover] : [],
+            separator: null,
+            origCard: null,
+            jumpUrl,
+            pubTs,
+        };
+    }
+
+    // 番剧/影视更新（PGC）: 无简介字段, 只有标题 + 标签 + 播放数
+    if (
+        item.type === 'DYNAMIC_TYPE_PGC_UNION' ||
+        major?.type === 'MAJOR_TYPE_PGC'
+    ) {
+        const pgc = major?.pgc ?? null;
+        const title = pgc?.title ?? '';
+        const texts: string[] = [];
+        if (title) texts.push(`标题: ${title}`);
+        if (pgc?.badge?.text) texts.push(`标签: ${pgc.badge.text}`);
+        if (pgc?.stat?.play) texts.push(`播放: ${pgc.stat.play}`);
+        return {
+            id: item.id_str,
+            kind: 'pgc',
+            headline: `${timeText} 「${name}」 ${author?.pub_action || '更新了番剧'}`,
+            texts,
+            emojiMap: {},
+            images: pgc?.cover ? [pgc.cover] : [],
+            separator: null,
+            origCard: null,
+            jumpUrl: normalizeUrl(
+                pgc?.jump_url || buildDynJumpUrl(item.id_str),
+            ),
+            pubTs,
+        };
+    }
+
+    // 课程上新（BATCH 与 SEASON 同键集: SEASON 的 desc 是集数说明, sub_title 是简介）
+    if (
+        item.type === 'DYNAMIC_TYPE_COURSES_BATCH' ||
+        item.type === 'DYNAMIC_TYPE_COURSES_SEASON' ||
+        major?.type === 'MAJOR_TYPE_COURSES'
+    ) {
+        const courses = major?.courses ?? null;
+        const title = courses?.title ?? '';
+        const subTitle = cleanText(courses?.sub_title ?? '');
+        const desc = cleanText(courses?.desc ?? '');
+        const texts: string[] = [];
+        if (title) texts.push(`标题: ${title}`);
+        if (subTitle) texts.push(`简介: ${subTitle}`);
+        if (desc && desc !== subTitle) texts.push(`课程: ${desc}`);
+        if (courses?.badge?.text)
+            texts.push(`标签: ${courses.badge.text}`);
+        return {
+            id: item.id_str,
+            kind: 'courses',
+            headline: `${timeText} 「${name}」 ${author?.pub_action || '上新了课程'}`,
+            texts,
+            emojiMap: {},
+            images: courses?.cover ? [courses.cover] : [],
+            separator: null,
+            origCard: null,
+            jumpUrl: normalizeUrl(
+                courses?.jump_url || buildDynJumpUrl(item.id_str),
+            ),
+            pubTs,
+        };
+    }
+
+    // 音频投稿（MUSIC）: 正文在 module_dynamic.desc, 封面只有 music.cover
+    if (
+        item.type === 'DYNAMIC_TYPE_MUSIC' ||
+        major?.type === 'MAJOR_TYPE_MUSIC'
+    ) {
+        const music = major?.music ?? null;
+        const body = pickBody(dynamicModule?.desc);
+        const nodes = body.nodes;
+        const bodyText = stripPictureNodes(body.text, nodes);
+        const texts: string[] = [];
+        if (music?.title) texts.push(`标题: ${music.title}`);
+        if (bodyText) texts.push(bodyText);
+        return {
+            id: item.id_str,
+            kind: 'music',
+            headline: `${timeText} 「${name}」 ${author?.pub_action || '投稿了音频'}`,
+            texts,
+            emojiMap: extractEmojiMap(nodes),
+            images: [
+                ...(music?.cover ? [music.cover] : []),
+                ...extractRichTextPics(nodes),
+            ],
+            separator: null,
+            origCard: null,
+            jumpUrl: normalizeUrl(
+                music?.jump_url || buildDynJumpUrl(item.id_str),
+            ),
+            pubTs,
+        };
+    }
+
     // 投稿专栏/文章（实际以 OPUS 承载）
     if (item.type === 'DYNAMIC_TYPE_ARTICLE') {
         const opus = major?.opus;
+        const article: ArticleContent | null = major?.article ?? null;
+
+        // plain article: 接口未以 opus 承载时的形态, 正文无富文本节点
+        if (!opus && article) {
+            const desc = cleanText(article.desc ?? '');
+            return {
+                id: item.id_str,
+                kind: 'article',
+                headline: `${timeText} 「${name}」 ${author?.pub_action || '投稿了文章'}`,
+                texts: [article.title ?? '', desc].filter(
+                    (t) => t.length > 0,
+                ),
+                emojiMap: {},
+                images: [...(article.covers ?? [])].filter(Boolean),
+                separator: null,
+                origCard: null,
+                jumpUrl: normalizeUrl(
+                    article.jump_url ||
+                        item.basic?.jump_url ||
+                        buildDynJumpUrl(item.id_str),
+                ),
+                pubTs,
+            };
+        }
+
         // 正文以 summary 为准, 不跨到 desc 取节点
         const body = pickBody(opus?.summary);
         const nodes = body.nodes;
@@ -410,7 +567,7 @@ function parseOrigCard(orig: BiliDynamic): ParsedDynCard {
     const author = orig.modules.module_author;
     const name = author?.name ?? '';
     const pubTs = Number(author?.pub_ts ?? 0);
-    const timeText = formatDynTime(pubTs);
+    const timeText = renderTimeTag(pubTs);
     const major = orig.modules.module_dynamic?.major ?? null;
 
     // 原动态为视频

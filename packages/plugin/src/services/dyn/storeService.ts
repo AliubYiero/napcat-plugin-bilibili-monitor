@@ -19,7 +19,7 @@ import {
 import { sendReplyByToInfo } from '../../utils/messageSend';
 import { getDynLimit, isDynLimitReached } from './limitService';
 import { parseBiliDynamic } from './parserService';
-import { buildDynMessage } from './pushService';
+import { buildDynDelivery } from './pushService';
 import { addDynCachedIds, removeDynRuntime } from './runtimeService';
 
 /** 动态监听服务（导出实例，内部惰性实例化 store，遵循 store-pattern） */
@@ -157,25 +157,33 @@ export class BiliDynamicStoreService {
                 return;
             }
             // 最新一条非置顶且非直播推荐 (LIVE_RCMD 由 live 指令负责)
-            let parsed: ReturnType<typeof parseBiliDynamic> | null =
-                null;
+            let picked: {
+                parsed: ReturnType<typeof parseBiliDynamic>;
+                item: (typeof resp.data.items)[number];
+            } | null = null;
             for (const it of resp.data.items) {
                 if (it.modules.module_tag?.text === '置顶') continue;
                 const candidate = parseBiliDynamic(it);
                 if (candidate.kind === 'live') continue;
-                parsed = candidate;
+                picked = { parsed: candidate, item: it };
                 break;
             }
-            if (!parsed) {
+            if (!picked) {
                 await send(toInfo, `未找到主播 ${uid} 可展示的动态`);
                 return;
             }
-            const message = buildDynMessage(parsed);
-            if (!message) {
+            // 推送格式随配置: 卡片开启时出卡片 + 附图消息段
+            const messages = await buildDynDelivery(
+                picked.parsed,
+                picked.item,
+            );
+            if (messages.length === 0) {
                 await send(toInfo, `主播 ${uid} 最新动态无法解析`);
                 return;
             }
-            await send(toInfo, message);
+            for (const message of messages) {
+                await send(toInfo, message);
+            }
         } catch (e) {
             pluginState.logger.error(
                 `查询主播 ${uid} 最新动态失败:`,

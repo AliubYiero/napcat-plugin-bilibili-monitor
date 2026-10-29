@@ -404,19 +404,20 @@ export interface MajorContent {
     none: any | null;
     blocked: any | null;
     archive?: ArchiveContent | null;
-    pgc?: any | null;
-    courses?: any | null;
+    pgc?: PgcContent | null;
+    courses?: CoursesContent | null;
     draw?: any | null;
-    article?: any | null;
-    music?: any | null;
+    article?: ArticleContent | null;
+    music?: MusicContent | null;
     common?: any | null;
     upower_common?: any | null;
     live?: any | null;
-    /** 直播推荐详细信息（JSON 字符串，解析后为 LiveRcmdContent） */
-    live_rcmd?: string | null;
+    /** 直播推荐载体: content 是 JSON 字符串, 解析后为 LiveRcmdContent */
+    live_rcmd?: LiveRcmdPayload | null;
     medialist?: any | null;
     subscription?: any | null;
-    ugc_season?: any | null;
+    /** 合集更新: 载荷与 ArchiveContent 键集一致（最新一集视频的档案） */
+    ugc_season?: ArchiveContent | null;
     subscription_new?: any | null;
     opus?: OpusContent | null;
     // 其他类型可继续扩展
@@ -453,6 +454,58 @@ export interface Badge {
     color: string;
 }
 
+// 音频投稿内容（DYNAMIC_TYPE_MUSIC）
+export interface MusicContent {
+    id: number | string;
+    jump_url: string;
+    cover: string;
+    title: string;
+    /** 实测等于作者名, 非曲目数 */
+    label: string;
+}
+
+// 课程内容（BATCH 与 SEASON 同键集, 但同键不同义）
+export interface CoursesContent {
+    id: number | string;
+    cover: string;
+    jump_url: string;
+    title: string;
+    /** SEASON 为简介; BATCH 为空串 */
+    sub_title: string;
+    /** BATCH 为简介; SEASON 为「已完结 | 共67课时」 */
+    desc: string | null;
+    badge: Badge;
+    show_desc_icon: number;
+    aid: number | string;
+    enable_preview: number;
+}
+
+// 番剧/影视内容（DYNAMIC_TYPE_PGC_UNION）
+export interface PgcContent {
+    type: number;
+    sub_type: number;
+    season_id: number | string;
+    epid: number | string;
+    title: string;
+    cover: string;
+    badge: Badge;
+    jump_url: string;
+    stat: ArchiveStat;
+    enable_vt: number;
+    stat_hidden: number;
+}
+
+// 专栏内容（plain article; 接口带 features=itemOpusStyle 时改由 OpusContent 承载）
+export interface ArticleContent {
+    id: number | string;
+    jump_url: string;
+    title: string;
+    desc: string;
+    covers: string[];
+    /** 形如「1656阅读」 */
+    label: string;
+}
+
 // OPUS（图文/文章）内容
 export interface OpusContent {
     jump_url: string;
@@ -473,6 +526,14 @@ export interface Picture {
     live_url: string;
     aigc: number;
     warning: any | null;
+}
+
+// ========== 直播推荐载体（major.live_rcmd 原样结构） ==========
+export interface LiveRcmdPayload {
+    /** 预约类型（0 为普通直播推荐） */
+    reserve_type: number;
+    /** 直播推荐内容 JSON 字符串, 需二次 JSON.parse 得到 LiveRcmdContent */
+    content: string;
 }
 
 // ========== 直播推荐内容（live_rcmd 解析后） ==========
@@ -590,7 +651,7 @@ export interface ReserveInfo {
     title: string;
     desc1: DescItem;
     desc2: DescItem;
-    desc3: DescItem;
+    desc3: DescItem | null;
     premiere: any | null;
     badge_text: string;
     jump_url: string;

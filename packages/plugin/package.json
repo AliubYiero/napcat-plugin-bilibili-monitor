@@ -2,7 +2,7 @@
     "name": "napcat-plugin-bilibili-monitor",
     "plugin": "Bilibili监测者",
     "description": "监听指定用户动态发布/视频发布/直播状态, 推送到指定群聊",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "type": "module",
     "main": "index.mjs",
     "author": "Yiero",
@@ -45,8 +45,9 @@
         "deploy:dev": "vite build --mode deploy-dev",
         "test": "vitest run",
         "test:watch": "vitest",
-        "typecheck": "tsc --noEmit",
+        "typecheck": "tsc --noEmit && tsc -p scripts/tsconfig.json",
         "help:generate": "tsx scripts/generateHelp/index.ts",
-        "render:preview": "tsx scripts/renderPreview/index.ts"
+        "render:preview": "tsx scripts/renderPreview/index.ts",
+        "render:preview:dyn": "tsx scripts/renderPreview/dyn.ts"
     }
 }

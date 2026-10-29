@@ -13,6 +13,8 @@
         "typecheck": "pnpm -r typecheck",
         "check": "pnpm typecheck && pnpm test",
         "help:generate": "pnpm --filter napcat-plugin-bilibili-monitor help:generate",
+        "render:preview": "pnpm --filter napcat-plugin-bilibili-monitor render:preview",
+        "render:preview:dyn": "pnpm --filter napcat-plugin-bilibili-monitor render:preview:dyn",
         "lint": "biome check",
         "lint:fix": "biome check --write",
         "format": "biome format --write"

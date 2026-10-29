@@ -4,12 +4,14 @@
  *
  * 范式: docs/webui-config-pattern.md 的声明式配置表单。
  * 合同: 按 FIELDS 的 section 切成多张卡片; 每张卡按 kind 渲染控件;
- *       过滤 scope='panel'; 布局 / 展示字段不落盘; onChange 冒泡字段 key;
+ *       过滤 scope='panel'; 按 showWhen 条件隐藏依赖项;
+ *       布局 / 展示字段不落盘; onChange 冒泡字段 key;
  *       overrides 按 key 覆盖。
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentType } from 'react';
+import type { PluginConfig } from 'shared';
 import { getDefaultConfig } from 'shared';
 import { describe, expect, it, vi } from 'vitest';
 import ConfigForm, {
@@ -24,11 +26,12 @@ vi.mock('../../src/utils/api', () => ({
 
 function renderForm(
     overrides?: Record<string, ComponentType<FieldRenderProps>>,
+    config: PluginConfig = getDefaultConfig(),
 ) {
     const onChange = vi.fn();
     const { container } = render(
         <ConfigForm
-            config={getDefaultConfig()}
+            config={config}
             onChange={onChange}
             overrides={overrides}
         />,
@@ -108,5 +111,22 @@ describe('ConfigForm', () => {
         renderForm({ pollIntervalSeconds: Override });
         expect(screen.getByTestId('override')).toBeInTheDocument();
         expect(screen.queryByText('直播轮询间隔(秒)')).toBeNull();
+    });
+
+    it('独立发送附图仅在动态卡片推送开启时出现', () => {
+        renderForm(undefined, {
+            ...getDefaultConfig(),
+            dynCard: true,
+        });
+        expect(screen.getByText('独立发送附图')).toBeInTheDocument();
+    });
+
+    it('动态卡片推送关闭时隐藏独立发送附图', () => {
+        renderForm(undefined, {
+            ...getDefaultConfig(),
+            dynCard: false,
+        });
+        expect(screen.getByText('动态卡片推送')).toBeInTheDocument();
+        expect(screen.queryByText('独立发送附图')).toBeNull();
     });
 });

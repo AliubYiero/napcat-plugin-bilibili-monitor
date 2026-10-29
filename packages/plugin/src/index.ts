@@ -60,7 +60,11 @@ function rebuildConfigUI(ctx: NapCatPluginContext): void {
         user: biliCookieStore.getUser() ?? null,
         loginTime: biliCookieStore.getLoginTime() ?? null,
     };
-    plugin_config_ui = buildConfigSchema(ctx, loginStatus);
+    plugin_config_ui = buildConfigSchema(
+        ctx,
+        loginStatus,
+        pluginState.config,
+    );
 }
 
 // ==================== 生命周期函数 ====================
