@@ -123,7 +123,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 
 **配置** ([config-pattern](docs/config-pattern.md))
 - 【必须】新增/修改配置项只改 `packages/shared/src/config.ts` 的 `FIELDS` 描述符一处 (类型/默认值/清洗/原生面板/WebUI 表单随之派生)。
-- 【必须】配置字段集固定为 `adminUsers` / `triggerModes` / `pollIntervalSeconds` / `dynPollIntervalSeconds` / `pushTypes` / `mentionGroupSize` / `dynCard` / `dynSeparateImages` (8 项, 见 ADR 0010 与 0016); 不含插件启停与指令前缀 (宿主职责 / 内部常量 `COMMAND_PREFIX = '#bili'`)。仅布局/展示的 `section` / `display` / `login` 不含 key、不落盘、不进 `PluginConfig`。
+- 【必须】配置字段集由 ADR 0010 的三条准入标准约束, 清单以 `packages/shared/src/config.ts` 的 `FIELDS` 为准 (本文件与 ADR 均不写死字段数量); 不含插件启停与指令前缀 (宿主职责 / 内部常量 `COMMAND_PREFIX = '#bili'`)。仅布局/展示的 `section` / `display` / `login` 不含 key、不落盘、不进 `PluginConfig`。
 - 【必须】一切外部输入 (磁盘、WebUI、旧配置迁移) 的配置写回必经 `sanitizeConfig`; `updateConfig` 仅限内部可信调用方。
 - 【必须】清洗是纯函数且不抛错: 类型不符回退默认, 数值超区间夹到 `min`/`max` (注意 `0` 会被夹到 `min`, 不是回退默认)。
 - 【必须】描述符是 ctx-free 纯数据; 需要 ctx 的 Schema 映射必须参数注入 (`buildConfigSchema(ctx, loginStatus)`), 禁止静态 import 业务模块。

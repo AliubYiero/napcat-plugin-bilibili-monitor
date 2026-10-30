@@ -22,6 +22,7 @@ import {
     reserveAdditional,
     textNode,
     topicInfo,
+    ugcSeasonMajor,
 } from '../../helpers/dynamic';
 
 /** 出片段的快捷方式 */
@@ -230,6 +231,28 @@ describe('buildDynCardMarkup 转发子卡', () => {
         expect(html).toContain('原作者');
         expect(html).toContain('原动态正文');
         expect(html).toContain('dyn-forward');
+    });
+
+    it('原动态是合集时子卡标签为「合集」', () => {
+        const orig = makeDynamic({
+            type: 'DYNAMIC_TYPE_UGC_SEASON',
+            author: '合集作者',
+            major: ugcSeasonMajor({
+                bvid: 'BV1xx411c7mD',
+                title: '合集标题',
+                durationText: '05:54',
+            }),
+        });
+        const item = makeDynamic({
+            type: 'DYNAMIC_TYPE_FORWARD',
+            desc: desc('转发语'),
+            orig,
+        });
+        const { html } = markupOf(item);
+
+        // 子卡媒体卡与主卡同标签: 只有 archive 才是「视频」
+        expect(html).toContain('dyn-media-badge">合集');
+        expect(html).not.toContain('dyn-media-badge">视频');
     });
 });
 

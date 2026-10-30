@@ -22,7 +22,9 @@ import type {
     DescInfo,
     MajorContent,
     ModuleDynamic,
+    MusicContent,
     OpusContent,
+    PgcContent,
     Picture,
     ReserveInfo,
     RichTextNode,
@@ -357,6 +359,82 @@ export function coursesMajor(o: {
         none: null,
         blocked: null,
         courses,
+    };
+}
+
+/** 音频投稿副内容 (DYNAMIC_TYPE_MUSIC) */
+export function musicMajor(o: {
+    title?: string;
+    cover?: string;
+    jumpUrl?: string;
+}): MajorContent {
+    const music: MusicContent = {
+        id: '0',
+        jump_url: o.jumpUrl ?? '',
+        cover: o.cover ?? '',
+        title: o.title ?? '',
+        label: '',
+    };
+    return {
+        type: 'MAJOR_TYPE_MUSIC',
+        none: null,
+        blocked: null,
+        music,
+    };
+}
+
+/** 番剧/影视副内容 (DYNAMIC_TYPE_PGC_UNION) */
+export function pgcMajor(o: {
+    title?: string;
+    cover?: string;
+    jumpUrl?: string;
+    badgeText?: string;
+    play?: string;
+}): MajorContent {
+    const pgc: PgcContent = {
+        type: 0,
+        sub_type: 0,
+        season_id: '0',
+        epid: '0',
+        title: o.title ?? '',
+        cover: o.cover ?? '',
+        badge: { ...NOISE_ARCHIVE.badge, text: o.badgeText ?? '' },
+        jump_url: o.jumpUrl ?? '',
+        stat: { ...NOISE_ARCHIVE.stat, play: o.play ?? '' },
+        enable_vt: 0,
+        stat_hidden: 0,
+    };
+    return {
+        type: 'MAJOR_TYPE_PGC',
+        none: null,
+        blocked: null,
+        pgc,
+    };
+}
+
+/** 合集更新副内容 (DYNAMIC_TYPE_UGC_SEASON), 载荷与视频档案同构 */
+export function ugcSeasonMajor(o: {
+    bvid?: string;
+    title?: string;
+    desc?: string;
+    durationText?: string;
+    cover?: string;
+    jumpUrl?: string;
+}): MajorContent {
+    const season: ArchiveContent = {
+        ...NOISE_ARCHIVE,
+        bvid: o.bvid ?? '',
+        title: o.title ?? '',
+        desc: o.desc ?? '',
+        duration_text: o.durationText ?? '',
+        cover: o.cover ?? '',
+        jump_url: o.jumpUrl ?? '',
+    };
+    return {
+        type: 'MAJOR_TYPE_UGC_SEASON',
+        none: null,
+        blocked: null,
+        ugc_season: season,
     };
 }
 

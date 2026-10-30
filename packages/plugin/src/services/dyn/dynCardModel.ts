@@ -553,12 +553,14 @@ function buildForwardCard(orig: BiliDynamic): DynCardForward {
     ) {
         const archive = major?.archive ?? major?.ugc_season ?? null;
         if (archive) {
+            // 合集子卡与主卡同标签: 只有 archive 才是「视频」
+            const kind = major?.archive ? 'video' : 'ugc_season';
             return {
                 ...shared,
                 title: '',
                 body: null,
                 images: [],
-                media: archiveMedia('video', archive),
+                media: archiveMedia(kind, archive),
             };
         }
     }

@@ -13,7 +13,6 @@
 
 import type {
     OB11MessageData,
-    OB11MessageDataType,
     OB11PostSendMsg,
 } from 'napcat-types/napcat-onebot';
 import { pluginState } from '../../core/state';
@@ -21,7 +20,11 @@ import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import type { BiliDynamicMonitorToInfo } from '../../store/biliDynMonitorStore';
 import { BiliLiveMonitorStore } from '../../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../../store/biliLiveRoomStore';
-import { sendReplyByToInfo } from '../../utils/messageSend';
+import {
+    createImageMessage,
+    createTextMessage,
+    sendReplyByToInfo,
+} from '../../utils/messageSend';
 import { buildChangeMessage } from '../live/pushCardService';
 import { buildDynCardModel, type DynCardModel } from './dynCardModel';
 import { renderDynCard } from './dynCardService';
@@ -68,15 +71,9 @@ function toSegments(
     const segments: OB11MessageData[] = [];
     for (const part of parts) {
         if (part.image) {
-            segments.push({
-                type: 'image' as OB11MessageDataType.image,
-                data: { file: part.image },
-            } as OB11MessageData);
+            segments.push(createImageMessage(part.image));
         } else if (part.text) {
-            segments.push({
-                type: 'text' as OB11MessageDataType.text,
-                data: { text: part.text },
-            } as OB11MessageData);
+            segments.push(createTextMessage(part.text));
         }
     }
     return segments;
@@ -84,15 +81,7 @@ function toSegments(
 
 /** 图片 URL 列表 → OB11 图片消息段 */
 function toImageSegments(urls: string[]): OB11MessageData[] {
-    // 沿用字面量: createImageMessage 返回 OB11PostSendMsg['message']
-    // 联合类型, 放进数组仍需断言, 与工厂函数无实质差别
-    return urls.map(
-        (url) =>
-            ({
-                type: 'image' as OB11MessageDataType.image,
-                data: { file: url },
-            }) as OB11MessageData,
-    );
+    return urls.map((url) => createImageMessage(url));
 }
 
 /** 组装普通动态的推送消息（文本 + 表情内嵌图片 + 内容图片） */
@@ -105,9 +94,17 @@ export function buildDynMessage(
         lines.push(...dyn.texts);
         lines.push(`链接: ${dyn.jumpUrl}`);
     } else if (
-        ['forward', 'opus', 'text', 'fallback', 'article'].includes(
-            dyn.kind,
-        ) &&
+        [
+            'forward',
+            'opus',
+            'text',
+            'fallback',
+            'article',
+            'music',
+            'courses',
+            'pgc',
+            'ugc_season',
+        ].includes(dyn.kind) &&
         dyn.jumpUrl
     ) {
         lines.push(`${dyn.jumpUrl}`);
@@ -174,14 +171,8 @@ function buildCardMessage(
     const lines = [buildHeadlineLine(dyn, model)];
     if (model.jumpUrl) lines.push(model.jumpUrl);
     return [
-        {
-            type: 'text' as OB11MessageDataType.text,
-            data: { text: lines.join('\n') },
-        } as OB11MessageData,
-        {
-            type: 'image' as OB11MessageDataType.image,
-            data: { file: `base64://${imageBase64}` },
-        } as OB11MessageData,
+        createTextMessage(lines.join('\n')),
+        createImageMessage(`base64://${imageBase64}`),
     ];
 }
 

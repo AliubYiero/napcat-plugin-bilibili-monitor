@@ -3,11 +3,11 @@
  *
  * 与直播卡片预览 (`index.ts`) 同一套路, 但样本来自真实动态接口:
  *
- * 1. 首次 (或 `--refresh`) 联网抓 `feed/all` 第一页 + 6 条固定 id 的
+ * 1. 首次 (或 `--refresh`) 联网抓 `feed/all` 第一页 + 7 条固定 id 的
  *    `detail`, 落快照 `.scratch/render-preview-dyn/feed.json`
  * 2. 之后默认离线, 直接读快照重渲, 调样式不需要再打接口
  *
- * 每个样本落六件套:
+ * 每个样本落五件套:
  * - `{name}.html`           自包含页面, 双击看排版
  * - `{name}.png`            实际渲染结果
  * - `{name}.request.json`   发给宿主的请求体
