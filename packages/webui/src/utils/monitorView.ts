@@ -189,18 +189,31 @@ export function describeFeed(
     }
     const dropped = feed.lastDropped ?? 0;
     const pushed = feed.lastPushed ?? 0;
-    const detail =
-        dropped > 0
-            ? `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条, 超出单轮上限丢弃 ${dropped} 条`
-            : `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条 · 检测于 ${formatRelative(feed.lastCheckAt, now)}`;
+    // 触到上限有两种, 别混成一句: 翻页上限会真的丢动态 (丢弃计数 > 0),
+    // 每会话条数上限只是截断该会话的推送量 (不丢关注流)
+    const truncated = dropped > 0 || feed.lastLimitReached;
+    const summary = `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条`;
+    const parts: string[] = [
+        truncated
+            ? dropped > 0
+                ? `${summary}, 超出单轮上限丢弃 ${dropped} 条`
+                : `${summary}, 已触及会话推送上限并截断`
+            : `${summary} · 检测于 ${formatRelative(feed.lastCheckAt, now)}`,
+    ];
+    if (feed.lastReconcileAt !== null) {
+        parts.push(
+            `上次对账 ${formatRelative(feed.lastReconcileAt, now)}`,
+        );
+    }
     return {
-        label: dropped > 0 ? '正常（已截断）' : '正常',
-        detail,
-        tone: dropped > 0 ? 'warn' : 'ok',
+        label: truncated ? '正常（已截断）' : '正常',
+        detail: parts.join(' · '),
+        tone: truncated ? 'warn' : 'ok',
     };
 }
 
-/** 登录健康徽章 */ export function describeLogin(
+/** 登录健康徽章 */
+export function describeLogin(
     loggedIn: boolean,
     cookieExpired: boolean,
     userName?: string,

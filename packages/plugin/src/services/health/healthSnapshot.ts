@@ -56,6 +56,7 @@ function emptyFeedHealth(): FeedHealthView {
         lastUpdateNum: null,
         lastPushed: null,
         lastDropped: null,
+        lastLimitReached: false,
         baselineReady: false,
         lastReconcileAt: null,
         lastError: null,
@@ -99,6 +100,7 @@ export class HealthSnapshot {
         this.feed.lastCheckAt = Date.now();
         this.feed.lastPushed = 0;
         this.feed.lastDropped = 0;
+        this.feed.lastLimitReached = false;
     }
 
     /** 探测到的更新数量 (`feed/all/update` 的返回值) */
@@ -113,6 +115,11 @@ export class HealthSnapshot {
             (this.feed.lastDropped ?? 0) + dropped;
     }
 
+    /** 本轮触到了单轮上限 (翻页上限 / 每会话上限), 状态页要显式说明 */
+    markFeedLimit(): void {
+        this.feed.lastLimitReached = true;
+    }
+
     /** 基线是否可用 (决定本模式是否已真正开始工作) */
     setFeedBaselineReady(ready: boolean): void {
         this.feed.baselineReady = ready;
@@ -121,6 +128,9 @@ export class HealthSnapshot {
     /** 一次模式对账结束 (成功或失败都记时间, 失败带原因) */
     setFeedReconcile(error: unknown = null): void {
         this.feed.lastReconcileAt = Date.now();
+        // 对账不是一次检测轮次: 清掉上一轮留下的截断标记, 免得状态页
+        // 一直挂着「已截断」却对不上任何一次推送
+        this.feed.lastLimitReached = false;
         this.feed.lastError =
             error === null ? null : toErrorMessage(error);
     }

@@ -15,6 +15,7 @@ import {
     BiliLiveRoomStore,
     type BiliOnlineSnapshot,
 } from '../../store/biliLiveRoomStore';
+import { sleep } from '../../utils/sleep';
 
 /** 相邻同接采集请求的间隔（毫秒） */
 const SNAPSHOT_REQUEST_INTERVAL_MS = 500;
@@ -147,10 +148,6 @@ export class BiliOnlineSnapshotService {
             );
         }
     }
-}
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export const onlineSnapshotService =

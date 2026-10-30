@@ -17,6 +17,7 @@ import { BiliDynRuntimeStore } from '../store/biliDynRuntimeStore';
 import { BiliLimitStore } from '../store/biliLimitStore';
 import { BiliLiveMonitorStore } from '../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../store/biliLiveRoomStore';
+import { getDynMonitorMode } from './dyn/dynMode';
 import {
     DEFAULT_GROUP_LIMIT as DYN_DEFAULT_GROUP,
     DEFAULT_PRIVATE_LIMIT as DYN_DEFAULT_PRIVATE,
@@ -266,7 +267,7 @@ export async function getMonitorHealth(
         },
         live: healthSnapshot.getPollHealth('live'),
         dyn: healthSnapshot.getPollHealth('dyn'),
-        dynMode: pluginState.config.dynMonitorMode ?? 'perUid',
+        dynMode: getDynMonitorMode(),
         feed: healthSnapshot.getFeedHealth(),
         login: {
             loggedIn: cookieStore.has(),

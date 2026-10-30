@@ -132,3 +132,49 @@ describe('加载清洗', () => {
         });
     });
 });
+
+describe('关注归属', () => {
+    it('add 传入归属时落盘, 缺省不写该字段', () => {
+        store.add('1', '主播A', GROUP, 'plugin');
+        expect(store.getByUid('1')?.followState).toBe('plugin');
+
+        store.add('2', '主播B', GROUP);
+        expect(store.getByUid('2')).not.toHaveProperty('followState');
+    });
+
+    it('setFollowState 覆盖同一条记录', () => {
+        store.add('1', '主播A', GROUP, 'external');
+        store.setFollowState('1', 'plugin');
+        expect(store.getByUid('1')?.followState).toBe('plugin');
+    });
+
+    it('加载时保留 plugin / external, 丢弃已废弃的 none', () => {
+        seedFile(FILE, {
+            version: 1,
+            data: [
+                {
+                    uid: '1',
+                    uname: 'A',
+                    to: [{ id: '100', type: 'group' }],
+                    followState: 'plugin',
+                },
+                {
+                    uid: '2',
+                    uname: 'B',
+                    to: [{ id: '100', type: 'group' }],
+                    followState: 'external',
+                },
+                {
+                    uid: '3',
+                    uname: 'C',
+                    to: [{ id: '100', type: 'group' }],
+                    followState: 'none',
+                },
+            ],
+        });
+        store.reload();
+        expect(store.getByUid('1')?.followState).toBe('plugin');
+        expect(store.getByUid('2')?.followState).toBe('external');
+        expect(store.getByUid('3')).not.toHaveProperty('followState');
+    });
+});

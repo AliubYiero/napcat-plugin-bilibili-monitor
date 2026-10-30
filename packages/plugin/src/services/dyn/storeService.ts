@@ -16,8 +16,16 @@ import {
     type BiliDynamicMonitorToInfo,
     BiliDynMonitorStore,
 } from '../../store/biliDynMonitorStore';
-import { sendReplyByToInfo } from '../../utils/messageSend';
-import { ensureFollowed, releaseFollow } from './followService';
+import {
+    createTextMessage,
+    sendReplyByToInfo,
+} from '../../utils/messageSend';
+import { isFollowFeedMode } from './dynMode';
+import {
+    ensureFollowed,
+    forgetReconcileFailure,
+    releaseFollow,
+} from './followService';
 import { getDynLimit, isDynLimitReached } from './limitService';
 import { parseBiliDynamic } from './parserService';
 import { buildDynDelivery } from './pushService';
@@ -88,14 +96,15 @@ export class BiliDynamicStoreService {
             const existing = store.getByUid(uid);
             let followState = existing?.followState;
             let followNote = '';
-            if (pluginState.config.dynMonitorMode === 'followFeed') {
+            if (isFollowFeedMode()) {
                 try {
                     const result = await ensureFollowed(
                         uid,
                         existing?.followState,
                     );
                     followState = result.followState;
-                    followNote = ' (已由插件 B 站账号关注)';
+                    // 归属说明由 followService 给出: external 不能说成「插件已关注」
+                    followNote = result.note ?? '';
                 } catch (error) {
                     const message =
                         error instanceof Error
@@ -145,11 +154,12 @@ export class BiliDynamicStoreService {
             // 整条记录已删除 → 同步清理该 uid 的运行时快照
             if (isRemoved && !this.dynStore.getByUid(uid)) {
                 removeDynRuntime(uid);
-                // 关注流模式: 回收插件自己建立的那条关注边
+                forgetReconcileFailure(uid);
+                // 回收插件自己建立的那条关注边。
+                // 判据是归属而不是当前模式: 从关注流切回逐主播后归属仍保留,
+                // 此时 `dyn remove` 必须依然能取关 (否则这条边再也回收不掉)。
                 // (只删该来源时记录还在, 不动 B 站关系)
-                if (
-                    pluginState.config.dynMonitorMode === 'followFeed'
-                ) {
+                if (followState === 'plugin') {
                     try {
                         const note = await releaseFollow(
                             uid,
@@ -254,20 +264,16 @@ export class BiliDynamicStoreService {
     }
 }
 
-/** 发送消息到目标 (文本或消息段数组) */
+/** 发送消息到目标 (字符串统一升级为消息段工厂产物) */
 async function send(
     toInfo: BiliDynamicMonitorToInfo,
     message: string | OB11PostSendMsg['message'],
 ): Promise<void> {
     const msg =
         typeof message === 'string'
-            ? [{ type: 'text', data: { text: message } }]
+            ? [createTextMessage(message)]
             : message;
-    await sendReplyByToInfo(
-        pluginState.ctx,
-        toInfo,
-        msg as OB11PostSendMsg['message'],
-    );
+    await sendReplyByToInfo(pluginState.ctx, toInfo, msg);
 }
 
 export const biliDynamicStoreService = new BiliDynamicStoreService();

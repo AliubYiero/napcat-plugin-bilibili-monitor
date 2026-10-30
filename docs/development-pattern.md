@@ -69,12 +69,14 @@ ADR 记录"难逆转、无上下文会意外、真实权衡"三类决策, 每份
 | 0007 数据文件拓扑 | 按业务域拆分 6 个数据文件 + 会话配置 1 个, 统一 `{ version: 1, data }` 包裹, 一次性迁移 | store-pattern 的文件划分与版本约定 |
 | 0008 SVG 渲染字体 (已被 0015 取代) | 改用思源黑体, 字体栈由常量统一, 宽度计算与渲染对齐 | services 渲染链路的字体取值 |
 | 0009 迁移到模板三包架构 | 采用 napcat-plugin-template 的 `packages/plugin` + `packages/shared` + `packages/webui` 布局与范式 (配置单源 FIELDS、帮助结构化产物、模板 WebUI 页面集) | 全仓结构、构建与发布链路 |
-| 0010 配置字段集收敛 | 配置不含插件全局启停与指令前缀 (宿主职责 / 内部常量), 字段集固定为 6 项 | config-pattern 的字段集与清洗 |
+| 0010 配置字段集收敛 | 配置不含插件全局启停与指令前缀 (宿主职责 / 内部常量), 字段集由准入标准约束、清单以 `FIELDS` 为准 | config-pattern 的字段集与清洗 |
 | 0011 登录状态作为声明式配置 kind | 新增无 key 的 `login` kind, 面板静态展示、WebUI 交互扫码; 会话按来源限制刷新 | config-pattern / webui-config-pattern 的登录展示块与端点 |
 | 0012 WebUI 监听写操作信任边界 | WebUI 视为超级管理员; 写路由无鉴权; 静默写入不发 QQ 消息/不补推; 多目标部分成功 | webui-config-pattern 的可写页面纪律、监听状态页 |
 | 0013 监听健康快照只存内存 | 轮询/登录/渲染健康为进程内单例, 不新增数据文件; 重启显示未知; 空闲与异常分离 | webui-config-pattern 的健康条、store-pattern 的文件拓扑 |
 | 0014 上限元数据由后端下发 | 上下限与默认值随 `GET /monitors/limits` 返回; 前端不复制常量; 超管私聊标记无限 | webui-config-pattern 的上限编辑、config/service 的默认值单源 |
 | 0015 卡片改由浏览器截取 HTML 片段 | 渲染后端收敛为 browser-center 的 `/render/fragment`; 卡片/图表产出 `{html, css, selector}`; 宽度交给 CSS 自适应 (700–1000), 删除远端宽度度量与截断校准; 图片绝对 URL; `pnpm render:preview` 本地出图 | services 渲染链路、推送卡片版式与生图脚本 |
+| 0016 动态推送卡片化 | 动态推送改卡片图 (`dynCard` 默认开), 渲染失败回退纯文本; 模型与片段两层纯函数, 只切推送形态不改时机与范围 | services/dyn 的卡片模型、回退纪律与推送工厂 |
+| 0017 动态监听的双模式与关注流全量订阅 | 逐主播 (V1) 与关注流 (V2) 单选; V2 复用唯一 B 站账号的关注列表 (代价须显式告知), 对账写 `followState` 归属标记, 单轮 5 页上限且落基线, 全量订阅按会话开关推送 | services/dyn 的轮询分派、对账退避、store 的关注归属与运行时基线 |
 
 ## 尚未成文的区域
 

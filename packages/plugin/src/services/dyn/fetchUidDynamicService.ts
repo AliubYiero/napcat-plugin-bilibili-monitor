@@ -15,13 +15,13 @@ import { api_getDynamicFeed } from '../../api/getDynamicFeed';
 import { pluginState } from '../../core/state';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
+import { sleep } from '../../utils/sleep';
 import { healthSnapshot } from '../health/healthSnapshot';
+import { isFollowFeedMode } from './dynMode';
 import { parseBiliDynamic } from './parserService';
+import { DYN_PUSH_INTERVAL_MS } from './pushPacing';
 import { pushDynToTargets } from './pushService';
 import { addDynCachedIds, getDynCachedIds } from './runtimeService';
-
-/** 新动态推送间隔 (ms) */
-const PUSH_INTERVAL_MS = 500;
 
 /** 同一 uid 的进行中拉取 (去重 + 保序) */
 const inFlight = new Map<string, Promise<void>>();
@@ -74,7 +74,7 @@ async function runFetchAndPush(
     shouldAbort: () => boolean,
 ): Promise<void> {
     // 关注流模式由 feedService 统一处理, 逐主播拉取会重复推送并干扰缓存
-    if (pluginState.config.dynMonitorMode === 'followFeed') {
+    if (isFollowFeedMode()) {
         pluginState.logger.debug(
             `关注流模式下跳过主播 ${uid} 的逐主播动态拉取`,
         );
@@ -152,7 +152,7 @@ async function runFetchAndPush(
             if (shouldAbort()) return;
             const parsed = parseBiliDynamic(item);
             await pushDynToTargets(parsed, uid, monitor.to, item);
-            await sleep(PUSH_INTERVAL_MS);
+            await sleep(DYN_PUSH_INTERVAL_MS);
         }
     } catch (err) {
         healthSnapshot.failDynUid(uid, err);
@@ -205,9 +205,4 @@ export function selectNewDynamics(
 /** 判断动态是否为置顶动态 */
 function isPinned(item: BiliDynamicItem): boolean {
     return item.modules.module_tag?.text === '置顶';
-}
-
-/** 睡眠工具 */
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
 }

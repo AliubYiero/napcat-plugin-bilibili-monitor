@@ -9,6 +9,9 @@
  * 关注归属存在的理由: 「插件关注了这个人」和「这个人在关注列表里」是两个不同
  * 事实。用户自己的关注被插件取关是不可接受的副作用, 所以只有 `plugin` 允许取关;
  * `external` 一律只删本地记录, 不动 B 站关系。
+ *
+ * 对账失败按 uid 退避 (见 reconcilePolicy): 关注不上的主播不能永久卡住轮询,
+ * 否则关注流模式会一直停在「对账中」, 一条动态都不推。
  */
 
 import type { DynFollowState, DynMonitorMode } from 'shared';
@@ -27,6 +30,10 @@ import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { healthSnapshot } from '../health/healthSnapshot';
 import {
+    hasOwnershipMarks,
+    hasPendingOwnership,
+} from './reconcilePolicy';
+import {
     clearAllDynCachedIds,
     clearDynFeedBaseline,
     getDynFeedBaseline,
@@ -35,6 +42,14 @@ import {
 
 /** Monitor 分组名 (插件对关注列表的唯一落点) */
 export const MONITOR_TAG_NAME = 'Monitor';
+
+/** uid -> 上次对账失败时间; 只在内存, 重启后必然重新对账一次 */
+const reconcileFailedAt = new Map<string, number>();
+
+/** 忘掉某 uid 的对账失败记录 (移除监听时调用) */
+export function forgetReconcileFailure(uid: string): void {
+    reconcileFailedAt.delete(uid);
+}
 
 /** 惰性获取监听存储 (避免模块加载期触达未初始化的 pluginState.ctx) */
 let _monitorStore: BiliDynMonitorStore | null = null;
@@ -124,8 +139,25 @@ export async function ensureMonitorTag(): Promise<number> {
 /** 关注结果 */
 export interface FollowResult {
     followState: DynFollowState;
-    /** 需要回给用户看的补充说明 (无则 undefined) */
-    note?: string;
+    /** 追加在 add 成功回执后的归属说明 (总会给出) */
+    note: string;
+}
+
+/**
+ * 已对账但记录里没有归属时的判定: 只有明确记过 plugin 才认作插件建的边
+ *
+ * `undefined` 一律按 external 处理 —— 宁可漏取关, 不可误取关。代价是这条
+ * 关注边会永久保留 (用户可在 B 站手动取消), 换来的是绝不动用户自己的关注。
+ */
+function classifyOwnership(current?: DynFollowState): DynFollowState {
+    return current === 'plugin' ? 'plugin' : 'external';
+}
+
+/** 归属对应的用户可见说法 (写在 add 成功的回执里) */
+function ownershipNote(followState: DynFollowState): string {
+    return followState === 'plugin'
+        ? ' (已由插件 B 站账号关注并加入 Monitor 分组)'
+        : ' (你在 B 站已关注该主播, 插件不会取关)';
 }
 
 /**
@@ -151,9 +183,8 @@ export async function ensureFollowed(
 
     if (inMonitor) {
         // 已在目标分组: 归属沿用记录里的判定, 缺失时按「用户自己加的」保守处理
-        return {
-            followState: current === 'plugin' ? 'plugin' : 'external',
-        };
+        const followState = classifyOwnership(current);
+        return { followState, note: ownershipNote(followState) };
     }
 
     const otherTagIds = Object.keys(groups)
@@ -168,27 +199,23 @@ export async function ensureFollowed(
         );
         if (res.code !== 0)
             throw new Error(describeRelationError(res));
-        return {
-            followState: current === 'plugin' ? 'plugin' : 'external',
-        };
+        const followState = classifyOwnership(current);
+        return { followState, note: ownershipNote(followState) };
     }
 
     // 空对象: 可能是未关注, 也可能只在默认分组 —— 用入组探测
     const probe = await api_setRelationTags([uid], [tagId]);
     if (probe.code === 0) {
-        return {
-            followState: current === 'plugin' ? 'plugin' : 'external',
-        };
+        const followState = classifyOwnership(current);
+        return { followState, note: ownershipNote(followState) };
     }
     if (probe.code === RELATION_ERRORS.TAG_NOT_FOUND) {
         // 分组刚被删掉: 重建后重试一次
         await ensureMonitorTag();
         const retry = await api_setRelationTags([uid], [tagId]);
         if (retry.code === 0) {
-            return {
-                followState:
-                    current === 'plugin' ? 'plugin' : 'external',
-            };
+            const followState = classifyOwnership(current);
+            return { followState, note: ownershipNote(followState) };
         }
         throw new Error(describeRelationError(retry));
     }
@@ -210,7 +237,7 @@ export async function ensureFollowed(
     const tagRes = await api_setRelationTags([uid], [tagId]);
     if (tagRes.code !== 0)
         throw new Error(describeRelationError(tagRes));
-    return { followState: 'plugin' };
+    return { followState: 'plugin', note: ownershipNote('plugin') };
 }
 
 /**
@@ -267,7 +294,8 @@ export interface ReconcileResult {
  * 切到关注流模式: 建组 → 逐个确保关注 + 入组 → 打 followState → 取基线
  *
  * 幂等: 已完成的记录再跑一次不会产生多余写操作 (入组探测返回 0 即结束)。
- * 任一主播关注失败都不中断整批, 只有关注数达上限才立即停止后续关注。
+ * 任一主播关注失败都不中断整批, 只有关注数达上限才立即停止后续关注;
+ * 失败者记入退避表, 由 {@link needsModeReconcile} 在窗口结束后再放行重试。
  */
 export async function reconcileToFollowFeed(): Promise<ReconcileResult> {
     const result: ReconcileResult = {
@@ -276,10 +304,12 @@ export async function reconcileToFollowFeed(): Promise<ReconcileResult> {
         failures: [],
     };
     const monitors = monitorStore().get();
+    const wasBaselineReady = isFeedBaselineReady();
 
     let limited = false;
     for (const monitor of monitors) {
         if (limited) {
+            reconcileFailedAt.set(monitor.uid, Date.now());
             result.failures.push({
                 uid: monitor.uid,
                 uname: monitor.uname,
@@ -293,77 +323,111 @@ export async function reconcileToFollowFeed(): Promise<ReconcileResult> {
                 monitor.followState,
             );
             monitorStore().setFollowState(monitor.uid, followState);
+            reconcileFailedAt.delete(monitor.uid);
             if (followState === 'plugin') result.owned += 1;
-            else if (followState === 'external') result.external += 1;
+            else result.external += 1;
         } catch (error) {
             const message =
                 error instanceof Error
                     ? error.message
                     : String(error);
+            reconcileFailedAt.set(monitor.uid, Date.now());
             result.failures.push({
                 uid: monitor.uid,
                 uname: monitor.uname,
                 message,
             });
             if (error instanceof FollowLimitError) limited = true;
+            // 逐 uid 的失败只记 debug: 汇总由调用方 (pollingService) 一条 warn 说清,
+            // 否则永久失败的主播每轮都会刷一遍日志
+            pluginState.logger.debug(
+                `关注流对账: 主播 ${monitor.uid} 关注失败 (${message}), 进入退避窗口`,
+            );
         }
     }
 
-    // 取一次关注流首页拿基线: 之后每轮先探测再按需翻页
-    const feed = await api_getFeedAll({});
-    if (feed.code !== 0) {
-        throw new Error(describeRelationError(feed));
+    // 只在还没有基线时取一次: 退避重试只补关注关系, 不能重写基线 ——
+    // 否则上次成功轮到本次重试之间的动态会被静默跳过
+    if (!isFeedBaselineReady()) {
+        const feed = await api_getFeedAll({});
+        if (feed.code !== 0) {
+            throw new Error(describeRelationError(feed));
+        }
+        const baseline = feed.data?.update_baseline;
+        if (!baseline) {
+            throw new Error('关注流未返回 update_baseline');
+        }
+        setDynFeedBaseline({
+            ownerUid: getBiliAccountUid(),
+            baseline,
+            updateNum: 0,
+            checkedAt: Date.now(),
+        });
     }
-    const baseline = feed.data?.update_baseline;
-    if (!baseline) {
-        throw new Error('关注流未返回 update_baseline');
-    }
-    setDynFeedBaseline({
-        ownerUid: getBiliAccountUid(),
-        baseline,
-        updateNum: 0,
-        checkedAt: Date.now(),
-    });
     healthSnapshot.setFeedBaselineReady(true);
 
-    // 上一模式 (逐主播) 的缓存对关注流一定滞后, 交接给新模式前清空
-    clearAllDynCachedIds();
+    // 只在「首次进入关注流」时清缓存: 退避重试不该把已推送的缓存再清一遍,
+    // 否则每次重试都会让旧动态被当成新动态重推。
+    if (!wasBaselineReady) clearAllDynCachedIds();
 
     return result;
 }
 
-/** 切回逐主播模式: 摘掉关注归属标记 → 清基线 → 清缓存 */
+/**
+ * 切回逐主播模式: 清基线 → 清缓存
+ *
+ * 保留 `followState`: 归属标记描述的是「这条关注边是谁建的」, 与当前用哪种
+ * 监听模式无关。清掉它会让 `dyn remove` 再也认不出插件建的关注边 (取关失效),
+ * 再切回关注流模式时又会把插件自己建的边误判成 external。
+ */
 export function reconcileToPerUid(): void {
-    monitorStore().clearAllFollowState();
+    reconcileFailedAt.clear();
     clearDynFeedBaseline();
     healthSnapshot.setFeedBaselineReady(false);
     // 关注流模式的缓存是整条流的增量, 与逐主播模式的首轮判定不兼容
     clearAllDynCachedIds();
+    const monitors = monitorStore().get();
+    if (hasOwnershipMarks(monitors)) {
+        pluginState.logger.info(
+            '已切回逐主播模式: 关注归属标记保留, 移除监听时仍可回收插件建立的关注',
+        );
+    }
+}
+
+/**
+ * 当前账号的基线是否已就绪 (换号视为未就绪)
+ *
+ * 这是持久化口径: 重启后仍能判定, 因此「模式切换的第一次提示」也用它做闸门,
+ * 不会因为内存里的健康快照被重置而重复私聊超管。
+ */
+export function isFeedBaselineReady(): boolean {
+    const baseline = getDynFeedBaseline();
+    return (
+        baseline !== null && baseline.ownerUid === getBiliAccountUid()
+    );
 }
 
 /**
  * 当前数据与目标模式是否不一致 (决定这一 tick 要不要跑对账)
  *
  * 不持久化 activeMode: 从数据本身推导当前所处的模式 ——
- * 关注流模式 = 基线存在且所有监听记录都带关注归属;
- * 逐主播模式 = 没有任何关注归属且没有基线。
+ * 关注流模式 = 基线就绪, 且没有「待对账」的监听记录;
+ * 逐主播模式 = 没有关注流基线 (归属标记两种模式都保留, 不能作为判据)。
  * 这样重启后依然是幂等的, 也不会多出一个可能与实际脱节的字段。
+ *
+ * 对账失败的主播在退避窗口内不算「待对账」: 否则一个关注不上的 uid
+ * 会让每一轮都停在"对账中", 关注流模式永远不推送。
  */
 export function needsModeReconcile(mode: DynMonitorMode): boolean {
     const monitors = monitorStore().get();
-    const baseline = getDynFeedBaseline();
-    const ownerUid = getBiliAccountUid();
-    const baselineReady =
-        baseline !== null && baseline.ownerUid === ownerUid;
-    const hasFollowState = monitors.some(
-        (monitor) => monitor.followState !== undefined,
-    );
 
     if (mode === 'followFeed') {
-        if (!baselineReady) return true;
-        return monitors.some(
-            (monitor) => monitor.followState === undefined,
+        if (!isFeedBaselineReady()) return true;
+        return hasPendingOwnership(
+            monitors,
+            reconcileFailedAt,
+            Date.now(),
         );
     }
-    return hasFollowState || baseline !== null;
+    return getDynFeedBaseline() !== null;
 }

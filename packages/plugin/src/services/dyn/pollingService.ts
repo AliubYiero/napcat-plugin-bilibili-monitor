@@ -15,26 +15,25 @@
 import { pluginState } from '../../core/state';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
+import {
+    createTextMessage,
+    sendPrivateMessage,
+} from '../../utils/messageSend';
+import { sleep } from '../../utils/sleep';
 import { healthSnapshot } from '../health/healthSnapshot';
 import { sessionConfigService } from '../sessionConfigService';
+import { getDynIntervalSeconds, getDynMonitorMode } from './dynMode';
 import { runFollowFeedRound } from './feedService';
 import { fetchAndPushUidDynamic } from './fetchUidDynamicService';
 import {
+    isFeedBaselineReady,
     needsModeReconcile,
+    type ReconcileResult,
     reconcileToFollowFeed,
     reconcileToPerUid,
 } from './followService';
-
-/** 默认轮询间隔（秒），配置缺失时兜底 */
-const DEFAULT_DYN_POLL_INTERVAL = 300;
-
-/** 关注流检测间隔的兜底值（秒） */
-const DEFAULT_FEED_INTERVAL = 60;
-
-/**
- * 动态监听的间隔 (ms)
- */
-const MONITOR_INTERVAL_MS = 500;
+import { DYN_PUSH_INTERVAL_MS } from './pushPacing';
+import { RECONCILE_RETRY_DELAY_MS } from './reconcilePolicy';
 
 /** 动态轮询服务（单例） */
 export class BiliDynamicPollingService {
@@ -98,22 +97,13 @@ export class BiliDynamicPollingService {
         }
     }
 
-    /** 当前监听模式 */
-    private get mode() {
-        return pluginState.config.dynMonitorMode ?? 'perUid';
-    }
-
     /** 调度下一轮（读取最新配置间隔，改配置即生效） */
     private scheduleNext(): void {
         if (this.stopped) return;
-        // 两种模式各用各的间隔: 关注流可以用很高的频率探测
-        const seconds =
-            this.mode === 'followFeed'
-                ? (pluginState.config.dynFeedCheckIntervalSeconds ??
-                  DEFAULT_FEED_INTERVAL)
-                : (pluginState.config.dynPollIntervalSeconds ??
-                  DEFAULT_DYN_POLL_INTERVAL);
-        const intervalMs = Math.max(1, seconds) * 1000;
+        // 两种模式各用各的间隔: 关注流可以用很高的频率探测;
+        // 缺省值一律取 FIELDS 的默认值, 不在运行期重复书写
+        const intervalMs =
+            Math.max(1, getDynIntervalSeconds()) * 1000;
         healthSnapshot.setNextPoll('dyn', Date.now() + intervalMs);
         this.timer = setTimeout(() => {
             void this.tick();
@@ -132,7 +122,7 @@ export class BiliDynamicPollingService {
             return null;
         }
 
-        if (this.mode === 'followFeed') {
+        if (getDynMonitorMode() === 'followFeed') {
             return this.pollFollowFeed();
         }
         return this.pollPerUid();
@@ -149,7 +139,7 @@ export class BiliDynamicPollingService {
         if (needsModeReconcile('perUid')) {
             reconcileToPerUid();
             pluginState.logger.info(
-                '监听模式已切回逐主播模式: 已清除关注归属与动态缓存',
+                '监听模式已切回逐主播模式: 已清除关注流基线与动态缓存',
             );
         }
 
@@ -169,7 +159,7 @@ export class BiliDynamicPollingService {
             try {
                 // 与开播前预取共用同一实现 (内部 in-flight 互斥去重)
                 await fetchAndPushUidDynamic(uid, () => this.stopped);
-                await sleep(MONITOR_INTERVAL_MS);
+                await sleep(DYN_PUSH_INTERVAL_MS);
             } catch (err) {
                 // 单个主播失败不影响其他主播
                 const message =
@@ -201,33 +191,39 @@ export class BiliDynamicPollingService {
             return null;
         }
 
-        // 模式对账: 建组 / 关注 / 入组 / 取基线 / 清缓存 (幂等, 失败下轮重试)
+        // 模式对账: 建组 / 关注 / 入组 / 取基线 / 清缓存 (幂等)。
+        // 关注失败的 uid 进退避窗口, 窗口内这里为 false —— 对账不再阻塞推送。
+        // 对账跑完照常执行本轮检测: 否则每个退避到期 tick 都会整轮跳过推送。
         if (needsModeReconcile('followFeed')) {
             await this.reconcileFeedMode();
-            return null;
         }
 
         await runFollowFeedRound(() => this.stopped);
         return null;
     }
 
-    /** 切到关注流模式的对账 (失败只记日志与健康快照, 下一轮重试) */
+    /** 切到关注流模式的对账 (失败只记日志与健康快照, 退避后重试) */
     private async reconcileFeedMode(): Promise<void> {
         try {
+            const firstEntry = !isFeedBaselineReady();
             pluginState.logger.info(
-                '监听模式已切到关注流模式, 开始对账 (建组 / 关注 / 取基线)',
+                '动态监听走关注流模式, 开始对账 (建组 / 关注 / 取基线)',
             );
             const result = await reconcileToFollowFeed();
             healthSnapshot.setFeedReconcile();
             pluginState.logger.info(
                 `关注流对账完成: 插件关注 ${result.owned} 人, 复用已有 ${result.external} 人, 失败 ${result.failures.length} 人`,
             );
+            if (firstEntry) {
+                // 模式切换的第一次提示: 关注是写用户账号的副作用, 必须显式告知
+                await this.notifyModeSwitch(result);
+            }
             if (result.failures.length > 0) {
                 const detail = result.failures
                     .map((f) => `${f.uname || f.uid} (${f.message})`)
                     .join('; ');
                 pluginState.logger.warn(
-                    `关注流对账存在失败项, 下一轮将重试: ${detail}`,
+                    `关注流对账有 ${result.failures.length} 人失败, ${Math.round(RECONCILE_RETRY_DELAY_MS / 60_000)} 分钟后重试, 期间其它主播照常检测推送: ${detail}`,
                 );
             }
         } catch (error) {
@@ -238,9 +234,36 @@ export class BiliDynamicPollingService {
             );
         }
     }
-}
 
-/** 睡眠工具 */
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    /** 模式切换的第一次提示 (发给每个超级管理员, 失败静默) */
+    private async notifyModeSwitch(
+        result: ReconcileResult,
+    ): Promise<void> {
+        try {
+            const admins = pluginState.config.adminUsers;
+            if (admins.length === 0) return;
+
+            const lines = [
+                '动态监听已切到关注流模式: 插件会把被监听的主播关注到当前 B 站账号 (Monitor 分组)。',
+                `本轮对账: 插件关注 ${result.owned} 人, 复用你已有的关注 ${result.external} 人, 失败 ${result.failures.length} 人。`,
+                '移除监听时只回收插件自己建立的关注, 你自己关注的不会被取关。',
+            ];
+            if (result.failures.length > 0) {
+                lines.push(
+                    `失败项会进入 ${Math.round(RECONCILE_RETRY_DELAY_MS / 60_000)} 分钟退避重试, 期间其它主播照常推送; 若是关注数已达上限, 请先清理 B 站关注列表。`,
+                );
+            }
+
+            const text = createTextMessage(lines.join('\n'));
+            for (const admin of admins) {
+                await sendPrivateMessage(
+                    pluginState.ctx,
+                    admin,
+                    text,
+                );
+            }
+        } catch (error) {
+            pluginState.logger.warn('模式切换提示发送失败:', error);
+        }
+    }
 }

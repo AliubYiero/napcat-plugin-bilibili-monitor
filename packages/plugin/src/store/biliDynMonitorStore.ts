@@ -14,7 +14,6 @@ const BILI_DYN_MONITOR_FILENAME = 'bilibiliDynMonitors.json';
 
 /** 合法的关注归属取值 (用于文件读取时的校验) */
 const FOLLOW_STATES: readonly DynFollowState[] = [
-    'none',
     'plugin',
     'external',
 ];
@@ -35,7 +34,8 @@ export interface BiliDynamicMonitor {
     uname: string;
     /**
      * 关注归属: 这条 B 站关注边是谁建的 (见 CONTEXT.md「关注归属」)。
-     * 仅关注流模式使用; `undefined` 表示尚未与 B 站对账。
+     * `undefined` 表示尚未与 B 站对账。归属标记与当前监听模式无关 ——
+     * 切回逐主播模式后仍保留, 否则 `dyn remove` 再也认不出插件建的关注边。
      */
     followState?: DynFollowState;
     /** 推送目标列表 */
@@ -133,17 +133,6 @@ export class BiliDynMonitorStore extends BaseStore<BiliDynamicMonitor> {
         if (!monitor || monitor.followState === followState) return;
         monitor.followState = followState;
         this.saveToFile();
-    }
-
-    /** 清空所有关注归属 (切回逐主播模式时调用) */
-    clearAllFollowState(): void {
-        let changed = false;
-        for (const monitor of this.get()) {
-            if (monitor.followState === undefined) continue;
-            delete monitor.followState;
-            changed = true;
-        }
-        if (changed) this.saveToFile();
     }
 
     /**

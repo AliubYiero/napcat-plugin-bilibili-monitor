@@ -11,9 +11,6 @@
 import type { BiliDynamic } from '../store/BiliDynamic.type';
 import authRequest from './authRequest';
 
-/** 关注流条目 */
-export type BiliFeedItem = BiliDynamic;
-
 /** 统一响应包 (只声明本插件用到的字段) */
 interface FeedResponseBase {
     code: number;
@@ -35,7 +32,7 @@ export interface FeedAllResponse extends FeedResponseBase {
         update_baseline?: string;
         offset?: string;
         has_more?: boolean;
-        items?: BiliFeedItem[];
+        items?: BiliDynamic[];
     };
 }
 

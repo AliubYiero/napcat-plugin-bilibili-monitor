@@ -12,7 +12,7 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { pluginState } from '../../core/state';
+import { isFollowFeedMode } from '../../services/dyn/dynMode';
 import { healthSnapshot } from '../../services/health/healthSnapshot';
 import { sessionConfigService } from '../../services/sessionConfigService';
 import { BiliCookieStore } from '../../store/biliCookieStore';
@@ -31,11 +31,6 @@ function sessionOf(event: OB11Message): {
                 : String(event.user_id),
         type: event.message_type === 'group' ? 'group' : 'private',
     };
-}
-
-/** 当前是否处于关注流模式 */
-function isFollowFeedMode(): boolean {
-    return pluginState.config.dynMonitorMode === 'followFeed';
 }
 
 /** 开启全量动态订阅 */
@@ -138,11 +133,19 @@ export const dynAllStatusHandler = async (
     ];
 
     if (enabled) {
+        // 截断的两种来源分开说: 翻页上限丢了动态, 会话上限只截断本会话的推送
+        const limitNote =
+            (feed.lastDropped ?? 0) > 0
+                ? ' (超出单轮上限丢弃)'
+                : feed.lastLimitReached
+                  ? ' (已触及会话推送上限并截断)'
+                  : '';
         lines.push(
             `会话推送状态: ${sessionEnabled ? '正常' : '已被禁用 (全量推送同样停止)'}`,
             `关注流基线: ${feed.baselineReady ? '已就绪' : '未就绪'}`,
+            `上次对账: ${feed.lastReconcileAt ? new Date(feed.lastReconcileAt).toLocaleString() : '尚未对账'}`,
             `最近检测: ${feed.lastCheckAt ? new Date(feed.lastCheckAt).toLocaleString() : '尚未检测'}`,
-            `上次更新数: ${feed.lastUpdateNum ?? 0}, 上次推送: ${feed.lastPushed ?? 0}, 丢弃: ${feed.lastDropped ?? 0}`,
+            `上次更新数: ${feed.lastUpdateNum ?? 0}, 上次推送: ${feed.lastPushed ?? 0}, 丢弃: ${feed.lastDropped ?? 0}${limitNote}`,
         );
         if (feed.lastError) {
             lines.push(`最近错误: ${feed.lastError}`);

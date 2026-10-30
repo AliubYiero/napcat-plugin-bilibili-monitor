@@ -1,4 +1,5 @@
 import type {
+    FeedHealthView,
     LimitSessionView,
     LimitsView,
     LiveMonitorView,
@@ -7,6 +8,7 @@ import type {
 import { describe, expect, it } from 'vitest';
 import {
     buildOnlinePolyline,
+    describeFeed,
     describeLogin,
     describePoll,
     describeRender,
@@ -112,6 +114,82 @@ describe('健康视图', () => {
                 message: '超时',
             }).label,
         ).toBe('不可用');
+    });
+});
+
+const feed = (
+    patch: Partial<FeedHealthView> = {},
+): FeedHealthView => ({
+    lastCheckAt: null,
+    lastUpdateNum: null,
+    lastPushed: null,
+    lastDropped: null,
+    lastLimitReached: false,
+    baselineReady: false,
+    lastReconcileAt: null,
+    lastError: null,
+    ...patch,
+});
+
+describe('关注流健康视图', () => {
+    const now = 1_700_000_000_000;
+
+    it('异常 / 对账中 / 等待首轮 按优先级展示', () => {
+        expect(
+            describeFeed(feed({ lastError: '接口失败' }), now).tone,
+        ).toBe('error');
+        expect(describeFeed(feed(), now).label).toBe('对账中');
+        expect(
+            describeFeed(feed({ baselineReady: true }), now).label,
+        ).toBe('等待首轮');
+    });
+
+    it('正常轮次展示更新数、推送数与上次对账时间', () => {
+        const badge = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now - 30_000,
+                lastUpdateNum: 3,
+                lastPushed: 2,
+                lastReconcileAt: now - 3_600_000,
+            }),
+            now,
+        );
+        expect(badge.tone).toBe('ok');
+        expect(badge.label).toBe('正常');
+        expect(badge.detail).toContain('更新 3 条');
+        expect(badge.detail).toContain('推送 2 条');
+        expect(badge.detail).toContain('上次对账');
+    });
+
+    it('触到单轮上限时标记截断', () => {
+        const dropped = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastUpdateNum: 120,
+                lastPushed: 20,
+                lastDropped: 100,
+            }),
+            now,
+        );
+        expect(dropped.label).toBe('正常（已截断）');
+        expect(dropped.tone).toBe('warn');
+        expect(dropped.detail).toContain('丢弃 100 条');
+
+        // 每会话条数上限只置标记, 不产生丢弃计数, 也必须算截断
+        expect(
+            describeFeed(
+                feed({
+                    baselineReady: true,
+                    lastCheckAt: now,
+                    lastUpdateNum: 30,
+                    lastPushed: 20,
+                    lastLimitReached: true,
+                }),
+                now,
+            ).label,
+        ).toBe('正常（已截断）');
     });
 });
 

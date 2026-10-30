@@ -11,8 +11,13 @@ import type { BiliUserProfile } from './login';
 /** 会话类型 (与消息事件的 message_type 同域) */
 export type MonitorSessionType = 'private' | 'group';
 
-/** 关注归属 (与 CONTEXT.md「关注归属」同域) */
-export type DynFollowState = 'none' | 'plugin' | 'external';
+/**
+ * 关注归属 (与 CONTEXT.md「关注归属」同域)
+ *
+ * 只有两种「已对账」的取值; 尚未对账用字段缺失 (`undefined`) 表达,
+ * 不设 `none` 一类的第三值 —— 它无法区分「没查过」与「查过但没有归属」。
+ */
+export type DynFollowState = 'plugin' | 'external';
 
 /** 会话上限类别 */
 export type MonitorLimitKind = 'live' | 'online' | 'dyn';
@@ -112,7 +117,7 @@ export interface DynMonitorView {
     uname: string;
     targets: DynTargetView[];
     cachedCount: number;
-    /** 关注归属; `null` 表示尚未与 B 站对账 (逐主播模式下恒为 null) */
+    /** 关注归属; `null` 表示尚未与 B 站对账 (V1 添加且从未切过关注流) */
     followState: DynFollowState | null;
     health: DynUidHealthView;
 }
@@ -125,8 +130,10 @@ export interface FeedHealthView {
     lastUpdateNum: number | null;
     /** 上次实际推送条数 */
     lastPushed: number | null;
-    /** 上次因单轮上限丢弃的条数 */
+    /** 上次因单轮上限 (翻页上限 / 每会话上限) 丢弃的条数 */
     lastDropped: number | null;
+    /** 上次是否触到单轮上限 (状态页要显式记「已达单轮上限」) */
+    lastLimitReached: boolean;
     /** 基线是否已建立 */
     baselineReady: boolean;
     /** 上次模式 reconcile 时间 */
