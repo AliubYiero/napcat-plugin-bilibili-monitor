@@ -327,6 +327,13 @@ export class BiliLivePollingService {
      */
     private async pushPendingDynamics(uid: string): Promise<void> {
         try {
+            // 关注流模式下动态由 feedService 统一推送, 预取会推重并打乱基线
+            if (pluginState.config.dynMonitorMode === 'followFeed') {
+                pluginState.logger.debug(
+                    `关注流模式下跳过开播前动态预取 (uid=${uid})`,
+                );
+                return;
+            }
             if (!BiliDynMonitorStore.getInstance().getByUid(uid)) {
                 return;
             }

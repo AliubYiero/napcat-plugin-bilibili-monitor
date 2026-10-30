@@ -9,8 +9,9 @@
  * 语义要点:
  * - 启用开关默认开启: 只有显式 `enabled === false` 才禁用; 缺记录 = 启用。
  * - `liveMentionAll` 默认关闭: 只有显式 `true` 才生效 (仅群会话)。
- * - 归一化: 只保留有意义的取值 (enabled:false / liveMentionAll:true),
- *   两者皆无的会话整条删除, 文件保持精简。
+ * - `dynAll` 默认关闭: 只有显式 `true` 才生效 (群与私聊都有效)。
+ * - 归一化: 只保留有意义的取值 (enabled:false / liveMentionAll:true / dynAll:true),
+ *   皆无的会话整条删除, 文件保持精简。
  */
 
 import type { SessionConfig, SessionType } from 'shared';
@@ -126,9 +127,11 @@ function normalizeRecord(
     if (record.type === 'group' && record.liveMentionAll === true) {
         out.liveMentionAll = true;
     }
+    if (record.dynAll === true) out.dynAll = true;
     if (
         out.enabled === undefined &&
-        out.liveMentionAll === undefined
+        out.liveMentionAll === undefined &&
+        out.dynAll === undefined
     ) {
         return null;
     }

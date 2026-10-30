@@ -1,0 +1,90 @@
+/**
+ * 关注流动态接口 (关注流模式的唯一数据源)
+ *
+ * - GET /x/polymer/web-dynamic/v1/feed/all/update  探测关注列表的更新数量 (轻)
+ * - GET /x/polymer/web-dynamic/v1/feed/all         取关注流首页 / 翻页
+ *
+ * 两者都需要登录态 (authRequest 拦截器自动注入 Cookie)。
+ * `feed/all` 带 `update_baseline` 时, 响应同时给出 `update_num` 与新的基线:
+ * 前 `update_num` 条就是本次的新动态, 因此不需要第三次请求。
+ */
+import type { BiliDynamic } from '../store/BiliDynamic.type';
+import authRequest from './authRequest';
+
+/** 关注流条目 */
+export type BiliFeedItem = BiliDynamic;
+
+/** 统一响应包 (只声明本插件用到的字段) */
+interface FeedResponseBase {
+    code: number;
+    message?: string;
+    ttl?: number;
+}
+
+/** 探测更新的响应 */
+export interface FeedUpdateResponse extends FeedResponseBase {
+    data?: {
+        update_num?: number;
+    };
+}
+
+/** 关注流列表的响应 */
+export interface FeedAllResponse extends FeedResponseBase {
+    data?: {
+        update_num?: number;
+        update_baseline?: string;
+        offset?: string;
+        has_more?: boolean;
+        items?: BiliFeedItem[];
+    };
+}
+
+/** 关注流列表的请求参数 */
+export interface FeedAllParams {
+    /** 上次读到的位置; 缺省时按「无基线」处理 (返回当前列表) */
+    updateBaseline?: string;
+    /** 翻页偏移量, 取上一页响应里的 offset */
+    offset?: string;
+}
+
+const FEED_ALL_URL =
+    'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all';
+const FEED_UPDATE_URL =
+    'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update';
+
+/** 探测关注列表是否有新动态 (只看 update_num, 空轮次几乎零成本) */
+export async function api_checkFeedUpdate(
+    updateBaseline: string,
+): Promise<FeedUpdateResponse> {
+    const res = await authRequest.get<FeedUpdateResponse>(
+        FEED_UPDATE_URL,
+        {
+            params: {
+                update_baseline: updateBaseline,
+                web_location: '333.1365',
+            },
+        },
+    );
+    return res.data;
+}
+
+/** 拉取关注流一页 (带基线时 update_num 表示前几条是新动态) */
+export async function api_getFeedAll(
+    params: FeedAllParams = {},
+): Promise<FeedAllResponse> {
+    const query: Record<string, string | number> = {
+        timezone_offset: -480,
+        features: 'itemOpusStyle',
+        web_location: '333.1365',
+    };
+    if (params.updateBaseline) {
+        query.update_baseline = params.updateBaseline;
+    }
+    if (params.offset) {
+        query.offset = params.offset;
+    }
+    const res = await authRequest.get<FeedAllResponse>(FEED_ALL_URL, {
+        params: query,
+    });
+    return res.data;
+}

@@ -37,6 +37,8 @@ export interface SessionInfo {
     /** 群名 / 好友备注（无备注时取昵称） */
     name: string;
     enabled: boolean;
+    /** 是否已开启全量动态订阅（仅关注流模式 V2 下有意义） */
+    dynAll?: boolean;
     /** 仅群会话提供 */
     memberCount?: number;
     maxMemberCount?: number;

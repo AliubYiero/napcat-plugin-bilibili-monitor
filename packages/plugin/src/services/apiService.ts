@@ -213,6 +213,10 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                     ),
                     memberCount: group.member_count,
                     maxMemberCount: group.max_member_count,
+                    dynAll: sessionConfigService.isDynAllEnabled(
+                        id,
+                        'group',
+                    ),
                 };
             });
 
@@ -223,6 +227,10 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                     type: 'private' as const,
                     name: friend.remark || friend.nickname,
                     enabled: sessionConfigService.isSessionEnabled(
+                        id,
+                        'private',
+                    ),
+                    dynAll: sessionConfigService.isDynAllEnabled(
                         id,
                         'private',
                     ),

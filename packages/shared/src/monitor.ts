@@ -5,10 +5,14 @@
  * 只描述视图与写入结果, 不包含 store 结构或 HTTP 细节。
  */
 
+import type { DynMonitorMode } from './config';
 import type { BiliUserProfile } from './login';
 
 /** 会话类型 (与消息事件的 message_type 同域) */
 export type MonitorSessionType = 'private' | 'group';
+
+/** 关注归属 (与 CONTEXT.md「关注归属」同域) */
+export type DynFollowState = 'none' | 'plugin' | 'external';
 
 /** 会话上限类别 */
 export type MonitorLimitKind = 'live' | 'online' | 'dyn';
@@ -108,7 +112,27 @@ export interface DynMonitorView {
     uname: string;
     targets: DynTargetView[];
     cachedCount: number;
+    /** 关注归属; `null` 表示尚未与 B 站对账 (逐主播模式下恒为 null) */
+    followState: DynFollowState | null;
     health: DynUidHealthView;
+}
+
+/** 关注流健康视图 (关注流模式下的轮询细节) */
+export interface FeedHealthView {
+    /** 上次检测时间 */
+    lastCheckAt: number | null;
+    /** 上次探测到的更新数量 */
+    lastUpdateNum: number | null;
+    /** 上次实际推送条数 */
+    lastPushed: number | null;
+    /** 上次因单轮上限丢弃的条数 */
+    lastDropped: number | null;
+    /** 基线是否已建立 */
+    baselineReady: boolean;
+    /** 上次模式 reconcile 时间 */
+    lastReconcileAt: number | null;
+    /** 上次错误 */
+    lastError: string | null;
 }
 
 /** 各档默认上限 */
@@ -184,6 +208,10 @@ export interface MonitorHealthView {
     };
     live: PollHealthView;
     dyn: PollHealthView;
+    /** 当前动态监听模式 */
+    dynMode: DynMonitorMode;
+    /** 关注流模式细节; 逐主播模式下各字段为空闲值 */
+    feed: FeedHealthView;
     login: {
         loggedIn: boolean;
         cookieExpired: boolean;

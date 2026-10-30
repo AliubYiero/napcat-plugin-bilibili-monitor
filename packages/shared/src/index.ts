@@ -46,6 +46,11 @@ export interface SessionConfig extends SessionConfigBase {
     enabled?: boolean;
     /** 是否开启本会话开播 @全体成员提醒（仅群会话生效，缺省关闭） */
     liveMentionAll?: boolean;
+    /**
+     * 是否开启本会话的全量动态订阅（缺省关闭）。
+     * 仅关注流模式下可开启；开启期间跳过逐主播推送但不删除其监听记录。
+     */
+    dynAll?: boolean;
 }
 
 // ==================== API 响应 ====================

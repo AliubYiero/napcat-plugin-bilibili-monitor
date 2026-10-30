@@ -1,4 +1,5 @@
 import type {
+    FeedHealthView,
     LimitDefaults,
     LimitSessionView,
     LiveMonitorView,
@@ -160,8 +161,46 @@ export function describePoll(
     };
 }
 
-/** 登录健康徽章 */
-export function describeLogin(
+/** 关注流健康徽章 (仅关注流模式展示) */
+export function describeFeed(
+    feed: FeedHealthView,
+    now = Date.now(),
+): HealthBadgeView {
+    if (feed.lastError) {
+        return {
+            label: '关注流异常',
+            detail: feed.lastError,
+            tone: 'error',
+        };
+    }
+    if (!feed.baselineReady) {
+        return {
+            label: '对账中',
+            detail: '正在同步关注关系并获取更新基线',
+            tone: 'info',
+        };
+    }
+    if (feed.lastCheckAt === null) {
+        return {
+            label: '等待首轮',
+            detail: '基线已就绪, 下一轮开始检测更新',
+            tone: 'idle',
+        };
+    }
+    const dropped = feed.lastDropped ?? 0;
+    const pushed = feed.lastPushed ?? 0;
+    const detail =
+        dropped > 0
+            ? `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条, 超出单轮上限丢弃 ${dropped} 条`
+            : `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条 · 检测于 ${formatRelative(feed.lastCheckAt, now)}`;
+    return {
+        label: dropped > 0 ? '正常（已截断）' : '正常',
+        detail,
+        tone: dropped > 0 ? 'warn' : 'ok',
+    };
+}
+
+/** 登录健康徽章 */ export function describeLogin(
     loggedIn: boolean,
     cookieExpired: boolean,
     userName?: string,

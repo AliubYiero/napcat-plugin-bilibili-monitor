@@ -7,6 +7,7 @@ import {
     IconRefresh,
 } from '../../components/Icons';
 import {
+    describeFeed,
     describeLogin,
     describePoll,
     describeRender,
@@ -110,6 +111,14 @@ export default function HealthBar({
             title: '动态轮询',
             view: describePoll('dyn', health.dyn),
         },
+        ...(health.dynMode === 'followFeed'
+            ? [
+                  {
+                      title: '关注流',
+                      view: describeFeed(health.feed),
+                  },
+              ]
+            : []),
         {
             title: 'B 站登录',
             view: describeLogin(

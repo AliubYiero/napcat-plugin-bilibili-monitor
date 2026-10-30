@@ -17,6 +17,7 @@ import {
     BiliDynMonitorStore,
 } from '../../store/biliDynMonitorStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
+import { ensureFollowed, releaseFollow } from './followService';
 import { getDynLimit, isDynLimitReached } from './limitService';
 import { parseBiliDynamic } from './parserService';
 import { buildDynDelivery } from './pushService';
@@ -83,8 +84,37 @@ export class BiliDynamicStoreService {
             const uname =
                 items[0]?.modules.module_author?.name ?? uid;
 
+            // 关注流模式下先确保关注 (B 站侧副作用), 失败则不写入监听
+            const existing = store.getByUid(uid);
+            let followState = existing?.followState;
+            let followNote = '';
+            if (pluginState.config.dynMonitorMode === 'followFeed') {
+                try {
+                    const result = await ensureFollowed(
+                        uid,
+                        existing?.followState,
+                    );
+                    followState = result.followState;
+                    followNote = ' (已由插件 B 站账号关注)';
+                } catch (error) {
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+                    pluginState.logger.error(
+                        `关注流模式关注主播 ${uid} 失败:`,
+                        error,
+                    );
+                    await send(
+                        toInfo,
+                        `关注主播「${uname}」(${uid}) 失败: ${message}, 添加已取消`,
+                    );
+                    return;
+                }
+            }
+
             // 写入 store (缓存为空 -> 轮询服务按首绑处理, 只记录不推送)
-            store.add(uid, uname, toInfo);
+            store.add(uid, uname, toInfo, followState);
             // 立即首拉记录缓存 (不推送, 时机与拆分前一致)
             addDynCachedIds(
                 uid,
@@ -92,7 +122,7 @@ export class BiliDynamicStoreService {
             );
             await send(
                 toInfo,
-                `已开始监听主播「${uname}」(${uid}) 的动态`,
+                `已开始监听主播「${uname}」(${uid}) 的动态${followNote}`,
             );
         } catch (e) {
             const errorMessage = `主播 ${uid} 添加动态监听失败`;
@@ -108,13 +138,38 @@ export class BiliDynamicStoreService {
     ): Promise<void> {
         try {
             const uname = this.getUname(uid);
+            const followState =
+                this.dynStore.getByUid(uid)?.followState;
             const isRemoved = this.dynStore.remove(uid, toInfo);
+            let followNote = '';
             // 整条记录已删除 → 同步清理该 uid 的运行时快照
             if (isRemoved && !this.dynStore.getByUid(uid)) {
                 removeDynRuntime(uid);
+                // 关注流模式: 回收插件自己建立的那条关注边
+                // (只删该来源时记录还在, 不动 B 站关系)
+                if (
+                    pluginState.config.dynMonitorMode === 'followFeed'
+                ) {
+                    try {
+                        const note = await releaseFollow(
+                            uid,
+                            followState,
+                        );
+                        followNote = note ? `, ${note}` : '';
+                    } catch (error) {
+                        const detail =
+                            error instanceof Error
+                                ? error.message
+                                : String(error);
+                        pluginState.logger.warn(
+                            `回收主播 ${uid} 的关注关系失败: ${detail}`,
+                        );
+                        followNote = `, 但回收 B 站关注失败: ${detail}`;
+                    }
+                }
             }
             const message = isRemoved
-                ? `已停止监听主播「${uname || uid}」(${uid}) 的动态`
+                ? `已停止监听主播「${uname || uid}」(${uid}) 的动态${followNote}`
                 : `未找到主播「${uname || uid}」(${uid}) 的动态监听信息, 移除失败`;
             await send(toInfo, message);
         } catch (e) {

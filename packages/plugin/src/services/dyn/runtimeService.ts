@@ -8,7 +8,10 @@
 
 import { pluginState } from '../../core/state';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
-import { BiliDynRuntimeStore } from '../../store/biliDynRuntimeStore';
+import {
+    BiliDynRuntimeStore,
+    type BiliFeedBaseline,
+} from '../../store/biliDynRuntimeStore';
 
 /** 惰性获取监听存储 (避免模块加载期触达未初始化的 pluginState.ctx) */
 let _monitorStore: BiliDynMonitorStore | null = null;
@@ -68,4 +71,36 @@ export function addDynCachedIds(uid: string, ids: string[]): boolean {
 /** 删除某 uid 的动态运行时快照 (动态监听整条删除时调用) */
 export function removeDynRuntime(uid: string): void {
     runtimeStore().removeRuntime(uid);
+}
+
+/**
+ * 清空所有 uid 的动态缓存 id (保留关注流基线)
+ *
+ * 监听模式切换时调用: 上一模式的缓存对下一模式必然滞后,
+ * 沿用会让新模式首轮把旧动态当新动态重推。
+ * @returns 被清空的 uid 列表
+ */
+export function clearAllDynCachedIds(): string[] {
+    const cleared = runtimeStore().clearAllCachedIds();
+    if (cleared.length > 0) {
+        pluginState.logger.info(
+            `监听模式切换: 已清空 ${cleared.length} 个 uid 的动态缓存, 各监听将在首轮静默重建`,
+        );
+    }
+    return cleared;
+}
+
+/** 读取关注流基线 (无记录返回 null; 账号校验由调用方按当前登录 uid 完成) */
+export function getDynFeedBaseline(): BiliFeedBaseline | null {
+    return runtimeStore().getFeedBaseline();
+}
+
+/** 写入关注流基线 (立即落盘) */
+export function setDynFeedBaseline(feed: BiliFeedBaseline): void {
+    runtimeStore().setFeedBaseline(feed);
+}
+
+/** 清除关注流基线 (无记录时不落盘) */
+export function clearDynFeedBaseline(): void {
+    runtimeStore().clearFeedBaseline();
 }

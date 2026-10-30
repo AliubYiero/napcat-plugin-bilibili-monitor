@@ -16,6 +16,11 @@ import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
 import type { UserRole, UserRoleName } from '../core/admin';
 import { addDynHandler } from './dyn/add';
+import {
+    dynAllOffHandler,
+    dynAllOnHandler,
+    dynAllStatusHandler,
+} from './dyn/all';
 import { helpDynHandler } from './dyn/help';
 import { latestDynHandler } from './dyn/latest';
 import { listDynHandler } from './dyn/list';
@@ -157,6 +162,24 @@ export const nestedInstructionSetMapper: Record<
             },
         },
     },
+    dyn: {
+        all: {
+            /**
+             * 开启本会话的全量动态订阅 (仅关注流模式, 超管)
+             */
+            on: {
+                handler: dynAllOnHandler,
+                requiredRole: 'superAdmin',
+            },
+            /**
+             * 关闭本会话的全量动态订阅 (超管)
+             */
+            off: {
+                handler: dynAllOffHandler,
+                requiredRole: 'superAdmin',
+            },
+        },
+    },
 };
 
 /**
@@ -238,6 +261,14 @@ export const instructionSetMapper: Record<
          * 查看动态监听指令帮助
          */
         help: { handler: helpDynHandler },
+        /**
+         * 查看/设置本会话的全量动态订阅
+         * 裸 `dyn all` 查状态; on/off 走三级命名空间
+         */
+        all: {
+            handler: dynAllStatusHandler,
+            requiredRole: 'superAdmin',
+        },
         /**
          * 查看/设置动态监听上限
          * 形态与 live max 完全对称

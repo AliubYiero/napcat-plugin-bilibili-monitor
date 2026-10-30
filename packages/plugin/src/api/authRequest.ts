@@ -41,4 +41,38 @@ export function authLogger() {
     return pluginState.logger;
 }
 
+/**
+ * 读取 CSRF Token (`bili_jct`)
+ *
+ * B 站所有写操作 (关注 / 分组 / 取关) 都要求表单参数 `csrf` 与 Cookie 中的
+ * `bili_jct` 一致, 缺一即 -111。未登录时返回空串, 调用方据此提前失败。
+ */
+export function getCsrfToken(): string {
+    const cookies = BiliCookieStore.getInstance().getCookies();
+    return cookies?.bili_jct ?? '';
+}
+
+/**
+ * 发一个表单编码 (application/x-www-form-urlencoded) 的 POST
+ *
+ * 写操作接口只吃表单, 不接受 JSON 体; Cookie 仍由拦截器注入,
+ * `csrf` 由本函数统一补上 (调用方不传)。
+ */
+export async function authPostForm<T>(
+    url: string,
+    params: Record<string, string | number> = {},
+): Promise<T> {
+    const body = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+        body.append(key, String(value));
+    }
+    body.append('csrf', getCsrfToken());
+    const res = await authAxiosInstance.post<T>(url, body, {
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+        },
+    });
+    return res.data;
+}
+
 export default authAxiosInstance;

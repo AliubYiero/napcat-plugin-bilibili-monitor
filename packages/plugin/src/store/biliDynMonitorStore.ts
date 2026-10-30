@@ -7,9 +7,25 @@
  * 已推送动态 id 缓存属运行时快照, 不在此处, 见 BiliDynRuntimeStore。
  */
 
+import type { DynFollowState } from 'shared';
 import { BaseStore } from './BaseStore';
 
 const BILI_DYN_MONITOR_FILENAME = 'bilibiliDynMonitors.json';
+
+/** 合法的关注归属取值 (用于文件读取时的校验) */
+const FOLLOW_STATES: readonly DynFollowState[] = [
+    'none',
+    'plugin',
+    'external',
+];
+
+function normalizeFollowState(
+    value: unknown,
+): DynFollowState | undefined {
+    return FOLLOW_STATES.includes(value as DynFollowState)
+        ? (value as DynFollowState)
+        : undefined;
+}
 
 /** 动态监听记录 (按主播聚合) */
 export interface BiliDynamicMonitor {
@@ -17,6 +33,11 @@ export interface BiliDynamicMonitor {
     uid: string;
     /** 主播名称 */
     uname: string;
+    /**
+     * 关注归属: 这条 B 站关注边是谁建的 (见 CONTEXT.md「关注归属」)。
+     * 仅关注流模式使用; `undefined` 表示尚未与 B 站对账。
+     */
+    followState?: DynFollowState;
     /** 推送目标列表 */
     to: BiliDynamicMonitorToInfo[];
 }
@@ -70,12 +91,14 @@ export class BiliDynMonitorStore extends BaseStore<BiliDynamicMonitor> {
 
     /**
      * 添加一个推送目标
+     * @param followState 关注归属 (仅关注流模式传入; 缺省不写该字段)
      * @returns 是否实际新增 (重复添加返回 false)
      */
     add(
         uid: string,
         uname: string,
         toInfo: BiliDynamicMonitorToInfo,
+        followState?: DynFollowState,
     ): boolean {
         if (!uid) {
             throw new Error('uid must be a non-empty string');
@@ -86,16 +109,41 @@ export class BiliDynMonitorStore extends BaseStore<BiliDynamicMonitor> {
 
         const existing = this.getByUid(uid);
         if (!existing) {
-            this.addItem({ uid, uname, to: [toInfo] });
+            this.addItem({
+                uid,
+                uname,
+                to: [toInfo],
+                ...(followState ? { followState } : {}),
+            });
             return true;
         }
         if (existing.to.some((t) => isSameTarget(t, toInfo))) {
             return false;
         }
         existing.uname = uname || existing.uname;
+        if (followState) existing.followState = followState;
         existing.to.push(toInfo);
         this.saveToFile();
         return true;
+    }
+
+    /** 写入关注归属 (仅内存有变化时落盘) */
+    setFollowState(uid: string, followState: DynFollowState): void {
+        const monitor = this.getByUid(uid);
+        if (!monitor || monitor.followState === followState) return;
+        monitor.followState = followState;
+        this.saveToFile();
+    }
+
+    /** 清空所有关注归属 (切回逐主播模式时调用) */
+    clearAllFollowState(): void {
+        let changed = false;
+        for (const monitor of this.get()) {
+            if (monitor.followState === undefined) continue;
+            delete monitor.followState;
+            changed = true;
+        }
+        if (changed) this.saveToFile();
     }
 
     /**
@@ -136,6 +184,12 @@ export class BiliDynMonitorStore extends BaseStore<BiliDynamicMonitor> {
                     uid: item.uid,
                     uname: item.uname,
                     to: item.to,
+                    ...(() => {
+                        const followState = normalizeFollowState(
+                            item.followState,
+                        );
+                        return followState ? { followState } : {};
+                    })(),
                 }))
         );
     }

@@ -18,7 +18,9 @@ const DEFAULTS = {
     adminUsers: [],
     triggerModes: ['prefix', 'atBot'],
     pollIntervalSeconds: 60,
+    dynMonitorMode: 'perUid',
     dynPollIntervalSeconds: 300,
+    dynFeedCheckIntervalSeconds: 60,
     pushTypes: [
         'start_stream',
         'end_stream',
@@ -90,6 +92,44 @@ describe('sanitizeConfig 字段级类型收敛', () => {
         expect(cfg.pollIntervalSeconds).toBe(30);
         expect(cfg.dynPollIntervalSeconds).toBe(120);
         expect(cfg.mentionGroupSize).toBe(5);
+    });
+
+    it('动态监听模式只接受声明过的取值', () => {
+        expect(
+            sanitizeConfig({ dynMonitorMode: 'followFeed' })
+                .dynMonitorMode,
+        ).toBe('followFeed');
+        expect(
+            sanitizeConfig({ dynMonitorMode: 'perUid' })
+                .dynMonitorMode,
+        ).toBe('perUid');
+        // 非法取值回退默认 (逐主播模式)
+        expect(
+            sanitizeConfig({ dynMonitorMode: 'v2' }).dynMonitorMode,
+        ).toBe('perUid');
+        expect(
+            sanitizeConfig({ dynMonitorMode: 1 }).dynMonitorMode,
+        ).toBe('perUid');
+    });
+
+    it('关注流检测间隔受最小值约束', () => {
+        // 声明了 min: 5, 故 0 / 负数夹到 5 而非回退默认
+        expect(
+            sanitizeConfig({ dynFeedCheckIntervalSeconds: 0 })
+                .dynFeedCheckIntervalSeconds,
+        ).toBe(5);
+        expect(
+            sanitizeConfig({ dynFeedCheckIntervalSeconds: -30 })
+                .dynFeedCheckIntervalSeconds,
+        ).toBe(5);
+        expect(
+            sanitizeConfig({ dynFeedCheckIntervalSeconds: 120 })
+                .dynFeedCheckIntervalSeconds,
+        ).toBe(120);
+        expect(
+            sanitizeConfig({ dynFeedCheckIntervalSeconds: 'fast' })
+                .dynFeedCheckIntervalSeconds,
+        ).toBe(60);
     });
 
     it('丢弃未知字段', () => {

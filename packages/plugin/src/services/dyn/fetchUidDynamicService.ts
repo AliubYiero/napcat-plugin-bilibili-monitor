@@ -73,6 +73,13 @@ async function runFetchAndPush(
     uid: string,
     shouldAbort: () => boolean,
 ): Promise<void> {
+    // 关注流模式由 feedService 统一处理, 逐主播拉取会重复推送并干扰缓存
+    if (pluginState.config.dynMonitorMode === 'followFeed') {
+        pluginState.logger.debug(
+            `关注流模式下跳过主播 ${uid} 的逐主播动态拉取`,
+        );
+        return;
+    }
     const monitor = dynStore().getByUid(uid);
     if (!monitor) return;
 

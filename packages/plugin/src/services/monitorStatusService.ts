@@ -142,6 +142,7 @@ export function getDynMonitors(): DynMonitorView[] {
                 })),
                 cachedCount: runtimeStore.getCachedIds(monitor.uid)
                     .length,
+                followState: monitor.followState ?? null,
                 health: healthSnapshot.getDynUidHealth(monitor.uid),
             }),
         )
@@ -265,6 +266,8 @@ export async function getMonitorHealth(
         },
         live: healthSnapshot.getPollHealth('live'),
         dyn: healthSnapshot.getPollHealth('dyn'),
+        dynMode: pluginState.config.dynMonitorMode ?? 'perUid',
+        feed: healthSnapshot.getFeedHealth(),
         login: {
             loggedIn: cookieStore.has(),
             cookieExpired: cookieStore.isExpired(),

@@ -1,6 +1,6 @@
 # Bilibili 监测者
 
-一个 NapCat 插件，监听 Bilibili 直播间状态与主播动态并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为渲染好的 SVG 卡片图片（失败时回退纯文本）。
+一个 NapCat 插件，监听 Bilibili 直播间状态与主播动态并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为卡片图片（HTML + CSS 片段经外部渲染插件截图，失败时回退纯文本）。
 
 ## 功能
 
@@ -11,10 +11,11 @@
   - `restart_stream` 重新开播（直播中检测到 `live_time` 变化且在 5 分钟窗口内：先推送一次上一场结束信息，再推送重新开播卡片；超过窗口视为未观测到的完整直播，静默清理旧场数据不推送）
   - `title_changed` / `area_changed` 直播中修改标题/分区
   - `offline_title_changed` / `offline_area_changed` 未直播时修改标题/分区（独立推送类型，可单独关闭）
-- **动态监听与推送**：轮询监听主播的空间动态，支持图文/转发/视频/转发视频/文章/直播开播等动态类型解析；表情包以图片内嵌文本原位置替换
+- **动态监听（双模式）**：轮询监听主播的动态，支持图文/转发/视频/转发视频/文章/直播开播等动态类型解析；表情包以图片内嵌文本原位置替换。两种模式各有取舍，见[动态监听模式](#动态监听模式)
+- **全量动态订阅**：以会话为单位订阅插件账号的整个关注列表，任何关注对象的新动态都推给该会话（超管指令 `#bili dyn all on`，仅关注流模式下可用）
 - **同接数监听**：采集开播期间的同接数快照（时间加权平均），支持输出同接变化图表
 - **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听；原生配置面板展示登录状态
-- **SVG 卡片推送**：直播/动态变化以图片卡片形式推送，封面右上角带直播/未直播状态角标，时间显示为事件发生时间（开播推送为开播时间）；渲染失败自动回退纯文本
+- **卡片推送**：直播/动态变化以图片卡片形式推送（把 HTML + CSS 片段交给外部渲染插件截图），封面右上角带直播/未直播状态角标，时间显示为事件发生时间（开播推送为开播时间）；渲染失败自动回退纯文本
 - **开播 @ 提醒**：可按主播订阅开播 @ 提醒（`live mention`），也可为整个群开启开播 @全体成员（`live mention all`）
 - **监听上限管理**：每个会话有监听主播数量上限（直播/同接/动态独立计数），超级管理员可查看/调整
 - **推送类型可配置**：配置面板中按类型勾选需要推送的变化
@@ -62,6 +63,16 @@
 | `#bili dyn list` | 查看当前监听动态的主播列表 |
 | `#bili dyn help` | 查看动态监听指令帮助 |
 
+### 全量动态订阅（仅超级管理员）
+
+仅在配置项「动态监听模式」选择**关注流监听（V2）**时有效。开关是**会话级**的：开启后该会话接收插件 B 站账号关注列表里**所有**对象的新动态（包括从未 `dyn add` 过的主播），并暂时跳过该会话原有的逐主播推送（监听记录与 B 站关注关系保留，关闭后恢复）。
+
+| 指令 | 说明 |
+|------|------|
+| `#bili dyn all` | 查看当前模式与本会话的全量订阅状态 |
+| `#bili dyn all on` | 开启本会话的全量动态订阅 |
+| `#bili dyn all off` | 关闭本会话的全量动态订阅 |
+
 ### 账号管理（仅私聊，超级管理员）
 
 | 指令 | 说明 |
@@ -81,20 +92,51 @@
 | `#bili live max <监听数>` | 设置当前群监听上限（群聊，超管） |
 | `#bili live max <监听数> <group\|private> <id>` | 修改指定会话监听上限（私聊，超管） |
 
+## 动态监听模式
+
+配置项「动态监听模式」在两种实现之间切换，**默认逐主播监听**。两者的推送内容、卡片样式与指令完全一致，区别只在「怎么发现新动态」：
+
+| | 逐主播监听（V1，默认） | 关注流监听（V2） |
+|---|---|---|
+| 发现方式 | 每个主播各发一次空间动态请求 | 先探测关注列表的更新数量，有更新才批量拉取 |
+| 请求开销 | 随监听人数线性增长（每人 1 次） | 每轮 1 次探测，有更新才追加拉取（最多 5 页） |
+| 可用的检测频率 | 受人数限制，默认 300 秒 | 可很高频，默认 60 秒（最小 5 秒） |
+| 对 B 站账号的影响 | 无 | `dyn add` 会把主播关注到当前登录的账号，并放进 `Monitor` 分组 |
+| 全量动态订阅 | 不支持 | 支持 |
+
+### 关注归属与自动取关
+
+V2 需要「关注」与「读流」是同一个账号，因此插件会改动当前登录账号的关注列表。为避免误伤，每条监听记录带一个关注归属：
+
+- **插件关注**：这条关注是插件建的，且该主播只在插件的 `Monitor` 分组里 —— `dyn remove` 时取消关注。
+- **已有 B 站关注**：用户本来就关注了，或用户自己也把该主播放进了 `Monitor` 分组 —— 插件**只删本地监听记录**，绝不取关、也不把它移出其它分组。
+
+`dyn remove` 是唯一的自动取关入口，且每次都现场查询分组，不依赖缓存快照。因此**从 V2 切回 V1 不会自动取关**：之前被插件关注的主播会留在 `Monitor` 分组里，需要时用 `dyn remove` 或手动清理。
+
+> 建议用一个专门的小号登录（`#bili user login`）来跑 V2，避免污染常用账号的关注列表。
+
+### 切换时发生什么
+
+模式切换只写入配置，真正的对账在下一轮轮询里幂等执行：切到 V2 时创建 `Monitor` 分组、逐个确保关注并入组、取一次关注流基线；切回 V1 时摘掉关注归属标记、清空基线。两个方向都会清空动态缓存，避免把页尾的旧动态误判成新动态重推（代价是切回后每个主播静默一轮）。基线保存在数据目录的 `bilibiliDynRuntimeData.json`，并绑定账号 UID，换号后自动作废重建。
+
 ## 配置
 
-配置字段的唯一声明源是 `packages/shared/src/config.ts` 的 `FIELDS`（类型、默认值、清洗、原生面板、WebUI 表单均由它派生）。字段集固定为：
+配置字段的唯一声明源是 `packages/shared/src/config.ts` 的 `FIELDS`（类型、默认值、清洗、原生面板、WebUI 表单均由它派生）。当前字段集如下（新增字段遵循 [ADR 0010](docs/adr/0010-config-field-set-convergence.md) 的准入标准）：
 
 | 配置项 | 说明 | 默认值 |
 |--------|------|--------|
 | `adminUsers` | 超级管理员 QQ 号（WebUI 标签输入，运行期为数组） | 空 |
 | `triggerModes` | 指令触发方式（`prefix` / `atBot`，可多选） | 两者都开 |
 | `pollIntervalSeconds` | 直播状态轮询间隔（秒，最小 1） | `60` |
-| `dynPollIntervalSeconds` | 动态轮询间隔（秒，最小 1） | `300` |
 | `pushTypes` | 需要推送的变化类型（多选，空选 = 不推送） | 全部类型 |
 | `mentionGroupSize` | 开播 @全体成员时每组 @ 的人数（最小 1） | `10` |
+| `dynMonitorMode` | 动态监听模式（`perUid` 逐主播 V1 / `followFeed` 关注流 V2） | `perUid` |
+| `dynPollIntervalSeconds` | 逐主播模式的动态轮询间隔（秒，最小 1，仅 V1 时显示） | `300` |
+| `dynFeedCheckIntervalSeconds` | 关注流模式的检测间隔（秒，最小 5，仅 V2 时显示） | `60` |
+| `dynCard` | 动态以卡片图片推送（关闭或渲染失败时回退纯文本） | 开 |
+| `dynSeparateImages` | 卡片推送时，附图额外单独发一条纯图片消息（仅卡片开启时显示） | 开 |
 
-> 插件级全局启停由 NapCat 宿主负责（配置中不含 `enabled`）。群/好友级的启停是**会话级配置**，存储在数据目录的 `bilibiliSessionConfig.json`，不写进配置文件，默认开启。
+> 插件级全局启停由 NapCat 宿主负责（配置中不含 `enabled`）。群/好友级的启停与「全量动态订阅」开关是**会话级配置**，存储在数据目录的 `bilibiliSessionConfig.json`，不写进配置文件，默认开启（全量订阅默认关闭）。
 
 配置可在 NapCat 原生插件配置面板或插件自带的 WebUI「状态」页中修改。
 
@@ -110,9 +152,11 @@ napcat-plugin-bilibili-monitor/
 │   │   │   ├── types.ts                   # 仅重导出 shared 类型
 │   │   │   ├── onebotEvent.ts             # 自持的 EventType 枚举
 │   │   │   ├── core/                      # state（全局单例）/ admin（角色）/ atAll（@全体成员）
-│   │   │   ├── api/                       # B 站 HTTP 封装（baseRequest / authRequest + 各接口）
+│   │   │   ├── api/                       # B 站 HTTP 封装（baseRequest / authRequest + 动态流、关注关系等接口）
 │   │   │   ├── handlers/                  # 接收层 / 注册表 / 分发层 / 各模块 handler
 │   │   │   ├── services/                  # 轮询、解析、推送卡片、登录、会话配置、WebUI API
+│   │   │   │   ├── dyn/                   # 动态监听（逐主播 / 关注流双模式、关注归属、分发）
+│   │   │   │   └── health/                # 轮询与渲染的健康快照
 │   │   │   ├── store/                     # 持久化（BaseStore / BaseRecordStore + 各数据文件）
 │   │   │   │   └── migration/             # 旧数据与旧配置迁移
 │   │   │   ├── utils/                     # messageSend（唯一发送出口）/ atBotPrefix / format
@@ -157,6 +201,7 @@ pnpm build          # 构建 WebUI + 插件后端（输出 packages/plugin/dist�
 pnpm dev:webui      # WebUI 前端开发服务器（实时预览）
 pnpm help:generate  # 重建帮助产物（图片 / 文本 / 结构化数据，产物入库）
 pnpm render:preview # 生图预览：卡片/图表样本矩阵渲染到 .scratch/render-preview/（不连 NapCat）
+pnpm render:preview:dyn # 动态卡片生图预览（首次联网抓快照，--refresh 重抓）
 
 pnpm lint           # biome check（含格式化检查）
 pnpm check          # typecheck + test（提 PR / 发版前的判定命令）
@@ -205,7 +250,7 @@ graph TD
     Entry --> Polling["services/*/pollingService<br/>直播 / 动态轮询"]
     Polling --> Service
     Service --> Store["store<br/>持久化"]
-    Polling --> Push["pushCardService / pushService<br/>SVG 卡片渲染与推送"]
+    Polling --> Push["pushCardService / pushService<br/>卡片片段生成与推送"]
 ```
 
 ### 核心设计
@@ -220,7 +265,9 @@ graph TD
 | 指令三层链路 | `packages/plugin/src/handlers/` | 接收层 → 注册表（装配）→ 分发层（统一校验）→ handler |
 | 变化检测 | `packages/plugin/src/store/biliLiveRoomStore.ts` | 轮询比对直播间状态，产出 `ChangeType` 事件 |
 | 动态解析 | `packages/plugin/src/services/dyn/parserService.ts` | 纯函数模块，解析各类动态为渲染所需结构 |
-| 推送渲染 | `packages/plugin/src/services/live/pushCardService.ts` | SVG 卡片渲染，失败回退纯文本 |
+| 动态监听模式 | `packages/plugin/src/services/dyn/pollingService.ts` | 按模式分派：逐主播拉取（`fetchUidDynamicService`）/ 关注流探测（`feedService`） |
+| 关注归属对账 | `packages/plugin/src/services/dyn/followService.ts` | `Monitor` 分组维护、关注/取关、模式切换的幂等对账 |
+| 推送渲染 | `packages/plugin/src/services/fragmentRenderService.ts` | 只产出 HTML + CSS 片段交宿主截图，失败回退纯文本 |
 | 帮助产物 | `packages/plugin/scripts/generateHelp/` | cmds 权威源 → 图片 / 文本 / 结构化数据，`GET /help` 原样返回 |
 
 架构决策记录见 [docs/adr](docs/adr/)，范式文档见 [docs/](docs/)，领域术语见 [CONTEXT.md](CONTEXT.md)。
@@ -242,11 +289,22 @@ graph TD
 推送 `v*` 格式的 tag 即可自动构建并创建 GitHub Release：
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 `.github/workflows/release.yml` 会依次执行 `pnpm check`、`pnpm build`，打包 `index.mjs` / `package.json` / `webui/` / `assets/` 为 zip 并校验缺件（缺 `assets/` 会导致帮助静默降级为文本，因此在发布前直接失败）。`.github/workflows/ci.yml` 在每次 push / PR 上执行 lint + check + build。版本号在 `packages/plugin/package.json` 维护。
+
+## 更新记录
+
+### 1.2.0
+
+- 新增**动态监听双模式**：配置项「动态监听模式」可选逐主播监听（V1，默认）或关注流监听（V2）。V2 统一探测关注列表的更新数量、有更新才批量拉取，请求数与监听人数无关，可用更高频率检测（默认 60 秒）。详见[动态监听模式](#动态监听模式)
+- 新增超管指令 `#bili dyn all` / `#bili dyn all on` / `#bili dyn all off`：以会话为单位订阅插件账号整个关注列表的新动态（仅 V2）
+- V2 下 `dyn add` 会自动关注该主播并加入 `Monitor` 分组（分组不存在则创建）；`dyn remove` 只在「关注由插件建立且仅在该分组」时取关，用户自己的关注绝不被取消
+- 新增配置项 `dynMonitorMode` 与 `dynFeedCheckIntervalSeconds`（与 `dynPollIntervalSeconds` 按模式互斥显示）
+- WebUI：状态页健康条新增「关注流」徽章、监听列表显示关注归属，会话管理页显示「全量」徽标
+- 文档：新增 [ADR 0017](docs/adr/0017-dynamic-monitor-dual-mode.md)，`CONTEXT.md` 补充关注流相关术语
 
 ## 许可证
 

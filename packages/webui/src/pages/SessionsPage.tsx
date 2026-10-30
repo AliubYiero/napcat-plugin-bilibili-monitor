@@ -294,6 +294,14 @@ export default function SessionsPage() {
                                                 ? '未知群'
                                                 : '未知好友')}
                                     </span>
+                                    {session.dynAll && (
+                                        <span
+                                            className="ml-2 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary align-middle"
+                                            title="已开启全量动态订阅: 接收整个关注列表的新动态"
+                                        >
+                                            全量
+                                        </span>
+                                    )}
                                 </td>
                                 <td className="py-2.5 px-4 font-mono text-xs text-gray-500">
                                     {session.id}

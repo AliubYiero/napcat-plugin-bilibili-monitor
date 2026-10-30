@@ -78,6 +78,29 @@ class SessionConfigService {
             },
         ]);
     }
+
+    /** 某会话是否开启全量动态订阅 (默认关闭, 仅显式 true 才生效) */
+    isDynAllEnabled(id: string, type: SessionType): boolean {
+        return this.store.find(id, type)?.dynAll === true;
+    }
+
+    /** 设置某会话的全量动态订阅 (群与私聊都有效; 关闭即由归一化删除该字段) */
+    setDynAllEnabled(
+        id: string,
+        type: SessionType,
+        enabled: boolean,
+    ): void {
+        this.store.upsert([
+            { id, type, config: { dynAll: enabled } },
+        ]);
+    }
+
+    /** 全部开启全量动态订阅的会话 (关注流推送的接收方) */
+    listDynAllSessions(): Array<{ id: string; type: SessionType }> {
+        return Object.values(this.store.getAll())
+            .filter((config) => config.dynAll === true)
+            .map((config) => ({ id: config.id, type: config.type }));
+    }
 }
 
 export const sessionConfigService = new SessionConfigService();

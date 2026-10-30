@@ -255,6 +255,21 @@ export const PUSH_TYPE_OPTIONS: readonly ConfigOption[] = [
 ];
 
 /**
+ * 动态监听模式 (与 CONTEXT.md「动态监听模式」同域)
+ *
+ * - `perUid`:    逐主播模式, 每个监听主播各拉一次 `feed/space`; 不需要关注主播
+ * - `followFeed`: 关注流模式, 探测关注列表的更新数量后再取关注流; 需要把主播
+ *                 关注并放入 Monitor 分组
+ */
+export type DynMonitorMode = 'perUid' | 'followFeed';
+
+/** 动态监听模式候选项 (与 DynMonitorMode 同源) */
+export const DYN_MONITOR_MODE_OPTIONS: readonly ConfigOption[] = [
+    { label: '逐主播监听 (V1)', value: 'perUid' },
+    { label: '关注流监听 (V2)', value: 'followFeed' },
+];
+
+/**
  * 触发命令前缀 (插件内部单一来源)
  *
  * 【必须】前缀不再暴露给用户修改, 只作为插件内部常量使用;
@@ -286,8 +301,12 @@ export interface PluginConfig {
     triggerModes: TriggerMode[];
     /** 直播轮询间隔(秒) */
     pollIntervalSeconds: number;
-    /** 动态轮询间隔(秒) */
+    /** 动态监听模式 (逐主播 / 关注流), 默认逐主播 */
+    dynMonitorMode: DynMonitorMode;
+    /** 逐主播模式的动态轮询间隔(秒) */
     dynPollIntervalSeconds: number;
+    /** 关注流模式的检测间隔(秒) */
+    dynFeedCheckIntervalSeconds: number;
     /** 需要推送的变化类型; 空数组表示不推送任何变化 */
     pushTypes: PushType[];
     /**
@@ -393,13 +412,34 @@ export const FIELDS = [
         label: '动态监听配置',
     },
     {
+        key: 'dynMonitorMode',
+        kind: 'select',
+        label: '动态监听模式',
+        description:
+            '逐主播监听: 每个主播各发一次请求, 不触碰关注列表。关注流监听: 统一探测关注列表的更新数量, 可更高频, 但会把被监听的主播关注到插件账号下 (写入其关注列表并加入 Monitor 分组)',
+        options: DYN_MONITOR_MODE_OPTIONS,
+        default: 'perUid',
+    },
+    {
         key: 'dynPollIntervalSeconds',
         kind: 'number',
         label: '动态轮询间隔(秒)',
-        description: '动态检测的轮询周期, 最小 1 秒',
+        description: '逐主播模式下动态检测的轮询周期, 最小 1 秒',
         default: 300,
         min: 1,
         step: 1,
+        showWhen: { key: 'dynMonitorMode', equals: 'perUid' },
+    },
+    {
+        key: 'dynFeedCheckIntervalSeconds',
+        kind: 'number',
+        label: '关注流检测间隔(秒)',
+        description:
+            '关注流模式下探测关注列表更新的周期, 最小 5 秒; 该模式请求数与关注人数无关, 可比逐主播模式更频繁',
+        default: 60,
+        min: 5,
+        step: 1,
+        showWhen: { key: 'dynMonitorMode', equals: 'followFeed' },
     },
     {
         key: 'dynCard',

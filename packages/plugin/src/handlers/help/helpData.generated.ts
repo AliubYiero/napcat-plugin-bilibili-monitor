@@ -293,6 +293,24 @@ export const HELP_PANELS: Cmd[] = [
                         "onlyPrivate": true
                     }
                 ]
+            },
+            {
+                "groupName": "全量动态订阅",
+                "isSuperAdmin": true,
+                "instructions": [
+                    {
+                        "cmd": "#bili dyn all",
+                        "desc": "查看当前会话的全量动态订阅状态"
+                    },
+                    {
+                        "cmd": "#bili dyn all on",
+                        "desc": "开启全量动态订阅 (推送关注列表全部新动态, 仅关注流模式 V2 有效)"
+                    },
+                    {
+                        "cmd": "#bili dyn all off",
+                        "desc": "关闭全量动态订阅"
+                    }
+                ]
             }
         ]
     }

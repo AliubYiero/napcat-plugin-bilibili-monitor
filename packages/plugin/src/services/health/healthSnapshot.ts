@@ -1,5 +1,6 @@
 import type {
     DynUidHealthView,
+    FeedHealthView,
     PollHealth,
     PollHealthView,
     RenderHealthView,
@@ -49,6 +50,18 @@ function emptyDynUidHealth(): DynUidHealthView {
     };
 }
 
+function emptyFeedHealth(): FeedHealthView {
+    return {
+        lastCheckAt: null,
+        lastUpdateNum: null,
+        lastPushed: null,
+        lastDropped: null,
+        baselineReady: false,
+        lastReconcileAt: null,
+        lastError: null,
+    };
+}
+
 function toErrorMessage(error: unknown): string {
     if (error instanceof Error) return error.message;
     if (typeof error === 'string') return error;
@@ -74,6 +87,52 @@ export class HealthSnapshot {
     };
 
     private renderInFlight: Promise<RenderHealthView> | null = null;
+
+    private feed: FeedHealthView = emptyFeedHealth();
+
+    /**
+     * 开始一轮关注流检测
+     *
+     * 顺带把「本轮推送 / 丢弃」清零, 两者都是单轮计数而非累计值。
+     */
+    beginFeedCheck(): void {
+        this.feed.lastCheckAt = Date.now();
+        this.feed.lastPushed = 0;
+        this.feed.lastDropped = 0;
+    }
+
+    /** 探测到的更新数量 (`feed/all/update` 的返回值) */
+    setFeedUpdateNum(updateNum: number): void {
+        this.feed.lastUpdateNum = updateNum;
+    }
+
+    /** 本轮推送与丢弃的条数 */
+    addFeedPush(pushed: number, dropped: number): void {
+        this.feed.lastPushed = (this.feed.lastPushed ?? 0) + pushed;
+        this.feed.lastDropped =
+            (this.feed.lastDropped ?? 0) + dropped;
+    }
+
+    /** 基线是否可用 (决定本模式是否已真正开始工作) */
+    setFeedBaselineReady(ready: boolean): void {
+        this.feed.baselineReady = ready;
+    }
+
+    /** 一次模式对账结束 (成功或失败都记时间, 失败带原因) */
+    setFeedReconcile(error: unknown = null): void {
+        this.feed.lastReconcileAt = Date.now();
+        this.feed.lastError =
+            error === null ? null : toErrorMessage(error);
+    }
+
+    /** 关注流检测失败 */
+    setFeedError(error: unknown): void {
+        this.feed.lastError = toErrorMessage(error);
+    }
+
+    getFeedHealth(): FeedHealthView {
+        return { ...this.feed };
+    }
 
     beginPoll(kind: PollKind): void {
         const poll = this.polls[kind];
@@ -186,6 +245,7 @@ export class HealthSnapshot {
     reset(): void {
         this.polls = { live: emptyPoll(), dyn: emptyPoll() };
         this.dynUids.clear();
+        this.feed = emptyFeedHealth();
         this.render = {
             probedAt: null,
             available: null,
