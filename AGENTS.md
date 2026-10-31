@@ -294,3 +294,17 @@ if (event.post_type !== EventType.MESSAGE) return;  // 只处理消息事件
 - 领域术语与默认值语义: [CONTEXT.md](CONTEXT.md)
 - NapCat 官方插件开发文档: [.example/plugin/](.example/plugin/) (`api/`、`mechanism.md`、`structure.md` 等)
 - OneBot 11 API 手册: https://napcat.apifox.cn/
+
+## Agent skills
+
+### Issue tracker
+
+Issue 与 spec 以 markdown 文件记在 `.scratch/<feature-slug>/` (本地, 不入库)。见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+
+### Triage labels
+
+沿用默认五档 (needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix), 以 issue 文件顶部 `Status:` 行承载。见 [docs/agents/triage-labels.md](docs/agents/triage-labels.md)。
+
+### Domain docs
+
+单上下文: 根 `CONTEXT.md` + `docs/adr/`, 另加本仓特有的 `docs/*-pattern.md` 范式文档。见 [docs/agents/domain.md](docs/agents/domain.md)。
