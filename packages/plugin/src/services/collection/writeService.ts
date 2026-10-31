@@ -41,6 +41,7 @@ import {
     isCollectionLimitReached,
 } from './limitService';
 import { parseCollectionLink } from './linkParse';
+import { BiliCollectionPollingService } from './pollingService';
 
 /** 列表类型的中文名 */
 export const COLLECTION_KIND_LABELS: Record<CollectionKind, string> =
@@ -378,6 +379,13 @@ export async function addCollectionMonitors(
             `已开始监听${kindLabel}「${resolved.name}」`,
         );
     }
+
+    // 立刻检查一次: 刚建立基线不会推送内容, 只是让「最近检查」马上有值
+    void BiliCollectionPollingService.getInstance().checkNow(
+        mid,
+        resolved.kind,
+        listId,
+    );
 
     return decisions.map(
         (decision) => decision.done as MonitorTargetResult,

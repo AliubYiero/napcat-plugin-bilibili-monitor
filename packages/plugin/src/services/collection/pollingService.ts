@@ -10,6 +10,7 @@
  * 逐条记录检查, 单条失败只进入自己的冷却, 不影响其它记录 (design D21)。
  */
 
+import type { CollectionKind } from 'shared';
 import { pluginState } from '../../core/state';
 import {
     type BiliCollectionMonitor,
@@ -57,6 +58,9 @@ export class BiliCollectionPollingService {
     private running = false;
     private stopped = false;
 
+    /** 正在检查的记录键 (定时轮次与手动触发共用, 防止同一条被并发检查) */
+    private readonly inFlight = new Set<string>();
+
     private _store: BiliCollectionMonitorStore | null = null;
 
     private get store(): BiliCollectionMonitorStore {
@@ -74,14 +78,44 @@ export class BiliCollectionPollingService {
         return BiliCollectionPollingService.instance;
     }
 
-    /** 启动轮询（plugin_init 中调用） */
+    /**
+     * 启动轮询（plugin_init 中调用）
+     *
+     * 守卫用「定时器存在」而不是「running」: 定时链若被未捕获的异常打断,
+     * `running` 会永远停在 true, 只看它会让服务再也起不来。
+     */
     start(): void {
-        if (this.running) return;
+        if (this.running && this.timer !== null) return;
         this.running = true;
         this.stopped = false;
         void this.store;
-        pluginState.logger.debug('合集视频轮询服务已启动');
+        pluginState.logger.info(
+            `合集视频轮询服务已启动 (间隔 ${Math.max(1, getDynIntervalSeconds())} 秒)`,
+        );
         void this.tick();
+    }
+
+    /**
+     * 立刻检查一条记录（新增监听后调用）
+     *
+     * 新增时刚建立基线, 这一轮不会推送任何内容, 只是把「最近检查」立刻
+     * 填上, 免得用户看到长时间空白而以为轮询没启动。定时链若在进程内被
+     * 打断, 这里也顺带把它拉起来。
+     */
+    async checkNow(
+        mid: string,
+        kind: CollectionKind,
+        listId: string,
+    ): Promise<void> {
+        if (this.stopped) return;
+        const monitor = this.store.find(mid, kind, listId);
+        if (!monitor) return;
+        if (!this.running || this.timer === null) this.start();
+        await this.checkOne(
+            monitor,
+            collectionKey(mid, kind, listId),
+            [],
+        );
     }
 
     /** 停止轮询（plugin_cleanup 中调用） */
@@ -99,15 +133,25 @@ export class BiliCollectionPollingService {
     /** 单个轮询周期 */
     private async tick(): Promise<void> {
         if (this.stopped) return;
-        healthSnapshot.beginPoll('collection');
         try {
+            healthSnapshot.beginPoll('collection');
             const pollError = await this.pollOnce();
             healthSnapshot.completePoll('collection', pollError);
         } catch (err) {
             healthSnapshot.failPoll('collection', err);
             pluginState.logger.error('合集视频轮询执行出错:', err);
         } finally {
-            this.scheduleNext();
+            try {
+                this.scheduleNext();
+            } catch (err) {
+                // 调度失败即定时链断裂: 放开 running 让下一次 start() /
+                // checkNow() 能重新拉起来, 而不是永久早退
+                this.running = false;
+                pluginState.logger.error(
+                    '合集视频轮询调度失败, 定时链已停止:',
+                    err,
+                );
+            }
         }
     }
 
@@ -186,6 +230,8 @@ export class BiliCollectionPollingService {
         key: string,
         errors: string[],
     ): Promise<void> {
+        if (this.inFlight.has(key)) return;
+        this.inFlight.add(key);
         beginCollectionCheck(key);
         try {
             const pushed = await checkCollectionRecord(
@@ -221,6 +267,8 @@ export class BiliCollectionPollingService {
                     `合集 ${key} 检查失败 (第 ${state.consecutiveFailures} 次): ${detail}`,
                 );
             }
+        } finally {
+            this.inFlight.delete(key);
         }
     }
 
