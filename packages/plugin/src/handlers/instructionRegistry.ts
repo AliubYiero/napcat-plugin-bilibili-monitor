@@ -15,6 +15,11 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
 import type { UserRole, UserRoleName } from '../core/admin';
+import { addCollectionHandler } from './collection/add';
+import { helpCollectionHandler } from './collection/help';
+import { listCollectionHandler } from './collection/list';
+import { maxCollectionHandler } from './collection/max';
+import { removeCollectionHandler } from './collection/remove';
 import { addDynHandler } from './dyn/add';
 import {
     dynAllOffHandler,
@@ -275,6 +280,49 @@ export const instructionSetMapper: Record<
          */
         max: {
             handler: maxDynHandler,
+            scopeRules: [
+                { args: 0, requiredRole: 'admin' },
+                {
+                    args: 1,
+                    scope: 'group',
+                    requiredRole: 'superAdmin',
+                },
+                {
+                    args: 3,
+                    scope: 'private',
+                    requiredRole: 'superAdmin',
+                },
+            ],
+        },
+    },
+    collection: {
+        /**
+         * 添加合集监听 (管理员)
+         */
+        add: {
+            handler: addCollectionHandler,
+            requiredRole: 'admin',
+        },
+        /**
+         * 移除合集监听 (管理员)
+         */
+        remove: {
+            handler: removeCollectionHandler,
+            requiredRole: 'admin',
+        },
+        /**
+         * 查看当前会话监听的列表
+         */
+        list: { handler: listCollectionHandler },
+        /**
+         * 查看合集监听指令帮助
+         */
+        help: { handler: helpCollectionHandler },
+        /**
+         * 查看/设置合集监听上限 (形态与 live/dyn max 对称)
+         */
+        max: {
+            handler: maxCollectionHandler,
             scopeRules: [
                 { args: 0, requiredRole: 'admin' },
                 {

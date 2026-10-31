@@ -18,12 +18,21 @@
 
 import { existsSync } from 'node:fs';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import type { AddMonitorRequest } from 'shared';
+import type {
+    AddCollectionMonitorRequest,
+    AddMonitorRequest,
+} from 'shared';
 import { pluginState } from '../core/state';
 import { HELP_PANELS } from '../handlers/help/helpData.generated';
+import { isCollectionKind } from '../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../store/biliCookieStore';
 import type { SessionType } from '../types';
 import {
+    addCollectionMonitors,
+    removeCollectionMonitor,
+} from './collection/writeService';
+import {
+    getCollectionMonitors,
     getDynMonitors,
     getLimitsView,
     getLiveMonitors,
@@ -495,6 +504,83 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                 });
             } catch (err) {
                 ctx.logger.error('移除动态监听失败:', err);
+                res.status(500).json({
+                    code: -1,
+                    message: String(err),
+                });
+            }
+        },
+    );
+
+    /** 合集监听视图 */
+    router.getNoAuth('/monitors/collection', (_req, res) => {
+        try {
+            res.json({ code: 0, data: getCollectionMonitors() });
+        } catch (err) {
+            ctx.logger.error('读取合集监听失败:', err);
+            res.status(500).json({ code: -1, message: String(err) });
+        }
+    });
+
+    /** 新增合集监听 (静默, 只建立基线) */
+    router.postNoAuth('/monitors/collection', async (req, res) => {
+        try {
+            const body = req.body as
+                | Partial<AddCollectionMonitorRequest>
+                | undefined;
+            if (!body || !Array.isArray(body.targets)) {
+                return res
+                    .status(400)
+                    .json({ code: -1, message: '参数错误' });
+            }
+            const data = await addCollectionMonitors({
+                link: body.link ? String(body.link) : undefined,
+                uid: body.uid ? String(body.uid) : undefined,
+                listId: body.listId ? String(body.listId) : undefined,
+                kind:
+                    body.kind === 'series' || body.kind === 'season'
+                        ? body.kind
+                        : undefined,
+                targets: body.targets,
+            });
+            res.json({ code: 0, data });
+        } catch (err) {
+            ctx.logger.error('新增合集监听失败:', err);
+            res.status(500).json({ code: -1, message: String(err) });
+        }
+    });
+
+    /** 移除合集监听目标 */
+    router.deleteNoAuth(
+        '/monitors/collection/:mid/:kind/:listId/targets/:type/:id',
+        (req, res) => {
+            try {
+                const mid = req.params?.mid;
+                const kind = req.params?.kind;
+                const listId = req.params?.listId;
+                const target = parseMonitorTarget(req.params);
+                if (
+                    !isMonitorUid(mid) ||
+                    !isCollectionKind(kind) ||
+                    !listId ||
+                    !/^\d+$/.test(listId) ||
+                    !target
+                ) {
+                    return res
+                        .status(400)
+                        .json({ code: -1, message: '参数错误' });
+                }
+                res.json({
+                    code: 0,
+                    data: removeCollectionMonitor(
+                        mid,
+                        kind,
+                        listId,
+                        target,
+                    ),
+                });
+            } catch (err) {
+                ctx.logger.error('移除合集监听失败:', err);
                 res.status(500).json({
                     code: -1,
                     message: String(err),

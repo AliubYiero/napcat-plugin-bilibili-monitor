@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type {
+    CollectionKind,
     LimitSessionView,
     MonitorLimitKind,
     MonitorTargetInput,
@@ -7,18 +8,23 @@ import type {
 } from 'shared';
 import { useMonitors } from '../hooks/useMonitors';
 import { showToast } from '../hooks/useToast';
+import type {
+    AddMonitorKind,
+    AddMonitorPayload,
+} from './monitors/AddMonitorDialog';
 import AddMonitorDialog from './monitors/AddMonitorDialog';
+import CollectionTab from './monitors/CollectionTab';
 import DynTab from './monitors/DynTab';
 import HealthBar from './monitors/HealthBar';
 import LimitsTab from './monitors/LimitsTab';
 import LiveTab from './monitors/LiveTab';
 
-type MonitorTab = 'live' | 'dyn' | 'limits';
+type MonitorTab = 'live' | 'dyn' | 'collection' | 'limits';
 
 export default function MonitorsPage() {
     const state = useMonitors();
     const [tab, setTab] = useState<MonitorTab>('live');
-    const [addKind, setAddKind] = useState<'live' | 'dyn' | null>(
+    const [addKind, setAddKind] = useState<AddMonitorKind | null>(
         null,
     );
     const [refreshingHealth, setRefreshingHealth] = useState(false);
@@ -73,6 +79,31 @@ export default function MonitorsPage() {
     ) => {
         try {
             const result = await state.removeDyn(uid, target);
+            showToast(
+                result.message,
+                result.ok ? 'success' : 'error',
+            );
+        } catch (error) {
+            showToast(
+                error instanceof Error ? error.message : '移除失败',
+                'error',
+            );
+        }
+    };
+
+    const removeCollection = async (
+        mid: string,
+        kind: CollectionKind,
+        listId: string,
+        target: MonitorTargetInput,
+    ) => {
+        try {
+            const result = await state.removeCollection(
+                mid,
+                kind,
+                listId,
+                target,
+            );
             showToast(
                 result.message,
                 result.ok ? 'success' : 'error',
@@ -162,6 +193,11 @@ export default function MonitorsPage() {
         { id: 'live', label: '直播监听', count: state.live.length },
         { id: 'dyn', label: '动态监听', count: state.dyn.length },
         {
+            id: 'collection',
+            label: '合集视频监听',
+            count: state.collection.length,
+        },
+        {
             id: 'limits',
             label: '会话上限',
             count: state.limits?.sessions.length ?? 0,
@@ -235,6 +271,21 @@ export default function MonitorsPage() {
                     />
                 )}
 
+                {tab === 'collection' && (
+                    <CollectionTab
+                        collection={state.collection}
+                        sessions={state.sessions}
+                        loggedIn={
+                            !!state.health?.login.loggedIn &&
+                            !state.health.login.cookieExpired
+                        }
+                        loading={state.loading}
+                        onAdd={() => setAddKind('collection')}
+                        onRefresh={() => void state.refresh()}
+                        onRemove={removeCollection}
+                    />
+                )}
+
                 {tab === 'limits' && (
                     <LimitsTab
                         limits={state.limits}
@@ -252,11 +303,23 @@ export default function MonitorsPage() {
                 kind={addKind ?? 'live'}
                 sessions={state.sessions}
                 onClose={() => setAddKind(null)}
-                onSubmit={async (uid, targets) => {
-                    if (addKind === 'dyn') {
-                        return state.addDyn(uid, targets);
+                onSubmit={async (
+                    payload: AddMonitorPayload,
+                    targets: MonitorTargetInput[],
+                ) => {
+                    if (payload.kind === 'collection') {
+                        return state.addCollection({
+                            link: payload.link,
+                            uid: payload.uid,
+                            listId: payload.listId || undefined,
+                            kind: payload.listKind ?? undefined,
+                            targets,
+                        });
                     }
-                    return state.addLive(uid, targets);
+                    if (payload.kind === 'dyn') {
+                        return state.addDyn(payload.uid, targets);
+                    }
+                    return state.addLive(payload.uid, targets);
                 }}
                 onSubmitted={handleSubmitted}
             />

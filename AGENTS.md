@@ -36,13 +36,13 @@ packages/plugin   插件后端 (发布物)
   src/utils/atBotPrefix.ts     @机器人 触发判定 + CQ 段剥离 (纯函数)
   src/utils/messageSend.ts     全插件唯一发送出口 + 消息段工厂
   src/utils/helpMessage.ts     帮助变体选择 (角色 + 会话类型)
-  src/store/                   BaseStore / BaseRecordStore / storeFile + 6 个数据文件 store
+  src/store/                   BaseStore / BaseRecordStore / storeFile + 7 个数据文件 store
   src/store/migration/         runDataMigration (旧数据) 与 configMigration (旧配置)
-  src/services/                apiService / sessionConfigService + live|dyn|user 业务
+  src/services/                apiService / sessionConfigService + live|dyn|collection|user 业务
   src/handlers/messageHandler.ts       接收层 (会话门控 → 触发判定 → 切词 → 分发)
   src/handlers/instructionRegistry.ts  指令注册表 (装配层)
   src/handlers/instructionDispatch.ts  分发层 (统一权限/作用域校验)
-  src/handlers/{live,dyn,user}/        执行层 handler (live 下有 online/ 中间层)
+  src/handlers/{live,dyn,collection,user}/        执行层 handler (live 下有 online/ 中间层)
   src/handlers/help/                   帮助结构化产物 (helpData.generated.ts, 生成物)
   scripts/generateHelp/                帮助生成脚本 (权威源 cmds/)
   scripts/renderPreview/               生图预览 (本地 mock /render/fragment + 样本矩阵, 产物落 .scratch/; dyn.ts 为动态卡片预览)
@@ -108,7 +108,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 - 【必须】领域术语以 `CONTEXT.md` 为唯一权威, 新术语定型即写入 (带 _Avoid_)。
 
 **store / 持久化** ([store-pattern](docs/store-pattern.md))
-- 【必须】数据文件拓扑固定为 6 个 (见 ADR 0007), **不得自行新增或合并**: `bilibiliCookie.json` / `bilibiliLimits.json` / `bilibiliLiveMonitors.json` / `bilibiliDynMonitors.json` / `bilibiliDynRuntimeData.json` / `bilibiliLiveRoomData.json`, 外加会话配置 `bilibiliSessionConfig.json`。
+- 【必须】数据文件拓扑固定为 7 个 (见 ADR 0007), **不得自行新增或合并**: `bilibiliCookie.json` / `bilibiliLimits.json` / `bilibiliLiveMonitors.json` / `bilibiliDynMonitors.json` / `bilibiliDynRuntimeData.json` / `bilibiliCollectionMonitors.json` / `bilibiliLiveRoomData.json`, 外加会话配置 `bilibiliSessionConfig.json`。
 - 【必须】除 Cookie 外统一 `{ version: 1, data: ... }` 包裹 (逻辑在 `store/storeFile.ts`); 数组型继承 `BaseStore<T>`, 键值型继承 `BaseRecordStore<T>`。
 - 【必须】同一份数据文件全进程唯一读写入口; 延迟实例化 (文件只 `export class`, 使用方在方法内 `getInstance()`)。
 - 【必须】写入统一走立即持久化方法; 不把 `saveToFile` 改成 `public`。

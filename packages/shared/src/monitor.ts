@@ -20,7 +20,19 @@ export type MonitorSessionType = 'private' | 'group';
 export type DynFollowState = 'plugin' | 'external';
 
 /** 会话上限类别 */
-export type MonitorLimitKind = 'live' | 'online' | 'dyn';
+export type MonitorLimitKind =
+    | 'live'
+    | 'online'
+    | 'dyn'
+    | 'collection';
+
+/**
+ * 合集监听的列表类型
+ *
+ * 系列与合集是两套端点、两套 id 空间, 故记录里以 kind 区分;
+ * 二者的统称是「合集监听」(见 CONTEXT.md), 不等于其中之一。
+ */
+export type CollectionKind = 'series' | 'season';
 
 /** 写入失败原因 */
 export type MonitorWriteCode =
@@ -50,6 +62,20 @@ export interface MonitorTargetInput {
 /** 新增直播/动态监听请求 */
 export interface AddMonitorRequest {
     uid: string;
+    targets: MonitorTargetInput[];
+}
+
+/**
+ * 新增合集监听请求
+ *
+ * 两种写法二选一: 空间列表链接 (`link`), 或 `uid` + `listId`。
+ * `kind` 可选, 缺省由服务端按归属探测。
+ */
+export interface AddCollectionMonitorRequest {
+    link?: string;
+    uid?: string;
+    listId?: string;
+    kind?: CollectionKind;
     targets: MonitorTargetInput[];
 }
 
@@ -122,6 +148,33 @@ export interface DynMonitorView {
     health: DynUidHealthView;
 }
 
+/** 单条合集监听的检查健康与退避状态 */
+export interface CollectionMonitorHealthView {
+    /** 上次检查时间 (毫秒) */
+    lastCheckAt: number | null;
+    /** 上次成功时间 (毫秒) */
+    lastSuccessAt: number | null;
+    /** 上次错误 */
+    lastError: string | null;
+    /** 连续失败次数 (成功即归零) */
+    consecutiveFailures: number;
+    /** 冷却结束时间 (毫秒); `null` 表示未在退避 */
+    backoffUntil: number | null;
+}
+
+/** 合集监听行 (一行 = 一个列表, 多个目标会话聚合) */
+export interface CollectionMonitorView {
+    mid: string;
+    /** UP 名称; 未知时为空串 (视图侧回落 mid) */
+    uname: string;
+    kind: CollectionKind;
+    listId: string;
+    /** 添加时抓到的列表名 */
+    name: string;
+    targets: MonitorTargetInput[];
+    health: CollectionMonitorHealthView;
+}
+
 /** 关注流健康视图 (关注流模式下的轮询细节) */
 export interface FeedHealthView {
     /** 上次检测时间 */
@@ -147,6 +200,7 @@ export interface LimitDefaults {
     live: Record<MonitorSessionType, number>;
     online: Record<MonitorSessionType, number>;
     dyn: Record<MonitorSessionType, number>;
+    collection: Record<MonitorSessionType, number>;
 }
 
 /** 上限元数据 */
@@ -161,6 +215,7 @@ export interface LimitUsage {
     live: number;
     online: number;
     dyn: number;
+    collection: number;
 }
 
 /** 会话显式覆盖值 (缺省表示跟随默认) */
@@ -215,6 +270,7 @@ export interface MonitorHealthView {
     };
     live: PollHealthView;
     dyn: PollHealthView;
+    collection: PollHealthView;
     /** 当前动态监听模式 */
     dynMode: DynMonitorMode;
     /** 关注流模式细节; 逐主播模式下各字段为空闲值 */

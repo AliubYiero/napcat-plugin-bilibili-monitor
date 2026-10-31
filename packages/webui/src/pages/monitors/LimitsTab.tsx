@@ -32,9 +32,15 @@ const KIND_LABELS: Record<MonitorLimitKind, string> = {
     live: '直播',
     online: '同接',
     dyn: '动态',
+    collection: '合集',
 };
 
-const KINDS: MonitorLimitKind[] = ['live', 'online', 'dyn'];
+const KINDS: MonitorLimitKind[] = [
+    'live',
+    'online',
+    'dyn',
+    'collection',
+];
 
 export default function LimitsTab({
     limits,
@@ -114,7 +120,9 @@ export default function LimitsTab({
                 {limits.meta.defaults.online.group} / 私聊{' '}
                 {limits.meta.defaults.online.private}，动态 群{' '}
                 {limits.meta.defaults.dyn.group} / 私聊{' '}
-                {limits.meta.defaults.dyn.private}
+                {limits.meta.defaults.dyn.private}，合集 群{' '}
+                {limits.meta.defaults.collection.group} / 私聊{' '}
+                {limits.meta.defaults.collection.private}
                 。超级管理员私聊无上限。
             </div>
 

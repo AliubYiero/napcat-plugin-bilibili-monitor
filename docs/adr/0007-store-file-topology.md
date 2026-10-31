@@ -1,6 +1,6 @@
 # ADR 0007: 数据文件按业务域拆分, 统一版本包裹并一次性迁移
 
-日期: 2026-09-19 (2026-10-20 补充: 增加会话配置数据文件)
+日期: 2026-09-19 (2026-10-20 补充: 增加会话配置数据文件; 2026-11-01 补充: 增加合集监听数据文件)
 状态: 已采纳
 
 ## 背景
@@ -12,18 +12,21 @@
 
 ## 决策
 
-**按业务域收敛为 6 个业务数据文件, 除 Cookie 外统一 `{ version: 1, data: ... }` 包裹, 并实现一次性旧数据迁移。**
+**按业务域收敛为 7 个业务数据文件, 除 Cookie 外统一 `{ version: 1, data: ... }` 包裹, 并实现一次性旧数据迁移。**
 
 | 数据文件 | Store | 职责 |
 | --- | --- | --- |
 | `bilibiliCookie.json` | `BiliCookieStore` | 登录 Cookie 与用户信息 (裸结构, 不包裹版本) |
-| `bilibiliLimits.json` | `BiliLimitStore` | 三类会话自定义监听上限 |
+| `bilibiliLimits.json` | `BiliLimitStore` | 四类会话自定义监听上限 |
 | `bilibiliLiveMonitors.json` | `BiliLiveMonitorStore` | 直播监听 + 同接监听 |
 | `bilibiliDynMonitors.json` | `BiliDynMonitorStore` | 动态监听配置 |
 | `bilibiliDynRuntimeData.json` | `BiliDynRuntimeStore` | 动态运行时快照 (`cachedIds`) |
+| `bilibiliCollectionMonitors.json` | `BiliCollectionMonitorStore` | 合集监听配置 (含监听基线) |
 | `bilibiliLiveRoomData.json` | `BiliLiveRoomStore` | 直播间运行时快照 |
 
-此外, **会话级配置**单独占用第七个文件 (2026-10-20 补充, 见 ADR 0006 / 0009):
+**合集监听为何不并入动态监听**: 两者的数据源、轮询接口与判定单位都不同 —— 动态监听按主播拉动态流, 命中判定是动态 id; 合集监听按「主播 + 列表类型 + 列表 id」拉投稿列表, 命中判定是稿件 id, 且记录里要带列表名与「监听基线」。合并在同一个数组里会让记录半有半无 (动态记录没有列表三元组、合集记录没有 `uname`), 每次遍历都要先用类型字段分流, 清理与上限计数也会互相污染 (两类配额的计数单位不同)。分文件的代价只是多一个拓扑项, 收益是每条记录的字段集完整且只有一个遍历口径。
+
+此外, **会话级配置**单独占用第八个文件 (2026-10-20 补充, 见 ADR 0006 / 0009):
 
 | 数据文件 | Store | 职责 |
 | --- | --- | --- |

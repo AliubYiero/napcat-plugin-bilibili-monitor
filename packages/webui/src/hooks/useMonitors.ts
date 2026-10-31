@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
+    AddCollectionMonitorRequest,
+    CollectionKind,
+    CollectionMonitorView,
     DynMonitorView,
     LimitsView,
     LiveMonitorView,
@@ -48,6 +51,9 @@ function resultOf(
 export function useMonitors() {
     const [live, setLive] = useState<LiveMonitorView[]>([]);
     const [dyn, setDyn] = useState<DynMonitorView[]>([]);
+    const [collection, setCollection] = useState<
+        CollectionMonitorView[]
+    >([]);
     const [limits, setLimits] = useState<LimitsView | null>(null);
     const [health, setHealth] = useState<MonitorHealthView | null>(
         null,
@@ -65,16 +71,21 @@ export function useMonitors() {
     }, []);
 
     const fetchAll = useCallback(async () => {
-        const [liveRes, dynRes, limitsRes, healthRes] =
+        const [liveRes, dynRes, collectionRes, limitsRes, healthRes] =
             await Promise.allSettled([
                 readData<LiveMonitorView[]>('/monitors/live'),
                 readData<DynMonitorView[]>('/monitors/dyn'),
+                readData<CollectionMonitorView[]>(
+                    '/monitors/collection',
+                ),
                 readData<LimitsView>('/monitors/limits'),
                 readData<MonitorHealthView>('/monitors/health'),
             ]);
 
         if (liveRes.status === 'fulfilled') setLive(liveRes.value);
         if (dynRes.status === 'fulfilled') setDyn(dynRes.value);
+        if (collectionRes.status === 'fulfilled')
+            setCollection(collectionRes.value);
         if (limitsRes.status === 'fulfilled')
             setLimits(limitsRes.value);
         if (healthRes.status === 'fulfilled')
@@ -83,6 +94,7 @@ export function useMonitors() {
         const failures = [
             liveRes,
             dynRes,
+            collectionRes,
             limitsRes,
             healthRes,
         ].filter((item) => item.status === 'rejected');
@@ -165,6 +177,19 @@ export function useMonitors() {
         [fetchAll],
     );
 
+    const addCollection = useCallback(
+        async (request: AddCollectionMonitorRequest) => {
+            const results = await writeData<MonitorTargetResult[]>(
+                '/monitors/collection',
+                'POST',
+                request,
+            );
+            await fetchAll();
+            return results;
+        },
+        [fetchAll],
+    );
+
     const removeLive = useCallback(
         async (uid: string, target: MonitorTargetInput) => {
             const result = await resultOf(
@@ -181,6 +206,23 @@ export function useMonitors() {
         async (uid: string, target: MonitorTargetInput) => {
             const result = await resultOf(
                 `/monitors/dyn/${uid}/targets/${target.type}/${target.id}`,
+                'DELETE',
+            );
+            await fetchAll();
+            return result;
+        },
+        [fetchAll],
+    );
+
+    const removeCollection = useCallback(
+        async (
+            mid: string,
+            kind: CollectionKind,
+            listId: string,
+            target: MonitorTargetInput,
+        ) => {
+            const result = await resultOf(
+                `/monitors/collection/${mid}/${kind}/${listId}/targets/${target.type}/${target.id}`,
                 'DELETE',
             );
             await fetchAll();
@@ -248,6 +290,7 @@ export function useMonitors() {
     return {
         live,
         dyn,
+        collection,
         limits,
         health,
         sessions,
@@ -257,8 +300,10 @@ export function useMonitors() {
         refreshHealth,
         addLive,
         addDyn,
+        addCollection,
         removeLive,
         removeDyn,
+        removeCollection,
         toggleOnline,
         setLimit,
         resetLimit,

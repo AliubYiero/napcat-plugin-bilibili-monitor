@@ -1,4 +1,5 @@
 import type {
+    CollectionMonitorView,
     DynMonitorView,
     LimitDefaults,
     LimitSessionView,
@@ -11,12 +12,24 @@ import type {
 } from 'shared';
 import { isSuperAdmin } from '../core/admin';
 import { pluginState } from '../core/state';
+import { BiliCollectionMonitorStore } from '../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../store/biliDynMonitorStore';
 import { BiliDynRuntimeStore } from '../store/biliDynRuntimeStore';
 import { BiliLimitStore } from '../store/biliLimitStore';
 import { BiliLiveMonitorStore } from '../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../store/biliLiveRoomStore';
+import {
+    collectionKey,
+    getCollectionHealth,
+} from './collection/health';
+import {
+    DEFAULT_COLLECTION_GROUP_LIMIT,
+    DEFAULT_COLLECTION_PRIVATE_LIMIT,
+    MAX_COLLECTION_LIMIT,
+    MIN_COLLECTION_LIMIT,
+} from './collection/limitService';
+import { resolveUname } from './collection/uname';
 import { getDynMonitorMode } from './dyn/dynMode';
 import {
     DEFAULT_GROUP_LIMIT as DYN_DEFAULT_GROUP,
@@ -150,6 +163,36 @@ export function getDynMonitors(): DynMonitorView[] {
         .sort((a, b) => a.uname.localeCompare(b.uname, 'zh-CN'));
 }
 
+/** 读取合集监听视图 */
+export function getCollectionMonitors(): CollectionMonitorView[] {
+    return BiliCollectionMonitorStore.getInstance()
+        .get()
+        .map(
+            (monitor): CollectionMonitorView => ({
+                mid: monitor.mid,
+                uname: resolveUname(monitor.mid) || monitor.mid,
+                kind: monitor.kind,
+                listId: monitor.listId,
+                name: monitor.name || monitor.listId,
+                targets: monitor.to.map((target) => ({
+                    type: target.type,
+                    id: target.id,
+                })),
+                health: getCollectionHealth(
+                    collectionKey(
+                        monitor.mid,
+                        monitor.kind,
+                        monitor.listId,
+                    ),
+                ),
+            }),
+        )
+        .sort((a, b) => {
+            if (a.mid !== b.mid) return a.mid.localeCompare(b.mid);
+            return a.name.localeCompare(b.name, 'zh-CN');
+        });
+}
+
 /** 各档默认上限 (单源: 三个 limitService 的常量) */
 function buildLimitDefaults(): LimitDefaults {
     return {
@@ -165,6 +208,10 @@ function buildLimitDefaults(): LimitDefaults {
             group: DYN_DEFAULT_GROUP,
             private: DYN_DEFAULT_PRIVATE,
         },
+        collection: {
+            group: DEFAULT_COLLECTION_GROUP_LIMIT,
+            private: DEFAULT_COLLECTION_PRIVATE_LIMIT,
+        },
     };
 }
 
@@ -172,11 +219,14 @@ function buildLimitDefaults(): LimitDefaults {
 export function getLimitsView(): LimitsView {
     const liveMonitors = BiliLiveMonitorStore.getInstance().get();
     const dynMonitors = BiliDynMonitorStore.getInstance().get();
+    const collectionMonitors =
+        BiliCollectionMonitorStore.getInstance().get();
     const limitStore = BiliLimitStore.getInstance();
 
     const liveUsage = new Map<string, number>();
     const onlineUsage = new Map<string, number>();
     const dynUsage = new Map<string, number>();
+    const collectionUsage = new Map<string, number>();
     const sessions = new Map<
         string,
         { type: MonitorSessionType; id: string }
@@ -216,6 +266,14 @@ export function getLimitsView(): LimitsView {
         }
     }
 
+    // 合集监听的计数单位是「该会话的合集记录数」: 一条记录的多个目标各算一次
+    for (const monitor of collectionMonitors) {
+        for (const target of monitor.to) {
+            addSession(target.type, target.id);
+            increment(collectionUsage, target.type, target.id);
+        }
+    }
+
     for (const record of limitStore.getAll()) {
         addSession(record.type, record.id);
     }
@@ -231,6 +289,7 @@ export function getLimitsView(): LimitsView {
                     live: liveUsage.get(key) ?? 0,
                     online: onlineUsage.get(key) ?? 0,
                     dyn: dynUsage.get(key) ?? 0,
+                    collection: collectionUsage.get(key) ?? 0,
                 },
                 limits: record ? { ...record.limits } : {},
                 unlimited: type === 'private' && isSuperAdmin(id),
@@ -243,8 +302,16 @@ export function getLimitsView(): LimitsView {
 
     return {
         meta: {
-            min: Math.min(LIVE_MIN_LIMIT, MIN_ONLINE_LIMIT, 0),
-            max: Math.max(LIVE_MAX_LIMIT, MAX_ONLINE_LIMIT, 50),
+            min: Math.min(
+                LIVE_MIN_LIMIT,
+                MIN_ONLINE_LIMIT,
+                MIN_COLLECTION_LIMIT,
+            ),
+            max: Math.max(
+                LIVE_MAX_LIMIT,
+                MAX_ONLINE_LIMIT,
+                MAX_COLLECTION_LIMIT,
+            ),
             defaults: buildLimitDefaults(),
         },
         sessions: sessionViews,
@@ -267,6 +334,7 @@ export async function getMonitorHealth(
         },
         live: healthSnapshot.getPollHealth('live'),
         dyn: healthSnapshot.getPollHealth('dyn'),
+        collection: healthSnapshot.getPollHealth('collection'),
         dynMode: getDynMonitorMode(),
         feed: healthSnapshot.getFeedHealth(),
         login: {
@@ -282,5 +350,10 @@ export async function getMonitorHealth(
 export function isMonitorLimitKind(
     value: unknown,
 ): value is MonitorLimitKind {
-    return value === 'live' || value === 'online' || value === 'dyn';
+    return (
+        value === 'live' ||
+        value === 'online' ||
+        value === 'dyn' ||
+        value === 'collection'
+    );
 }

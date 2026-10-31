@@ -1,4 +1,6 @@
 import type {
+    CollectionKind,
+    CollectionMonitorHealthView,
     FeedHealthView,
     LimitDefaults,
     LimitSessionView,
@@ -115,7 +117,7 @@ export function formatLiveDuration(seconds: number): string {
 
 /** 轮询健康徽章 */
 export function describePoll(
-    kind: 'live' | 'dyn',
+    kind: 'live' | 'dyn' | 'collection',
     health: PollHealthView,
     now = Date.now(),
 ): HealthBadgeView {
@@ -129,7 +131,10 @@ export function describePoll(
     if (health.skippedNotLoggedIn) {
         return {
             label: '跳过（未登录）',
-            detail: '登录 B 站后恢复动态轮询',
+            detail:
+                kind === 'live'
+                    ? '登录 B 站后恢复直播轮询'
+                    : '登录 B 站后恢复轮询',
             tone: 'warn',
         };
     }
@@ -142,7 +147,12 @@ export function describePoll(
     }
     if (health.lastError) {
         return {
-            label: kind === 'live' ? '直播轮询异常' : '动态轮询异常',
+            label:
+                kind === 'live'
+                    ? '直播轮询异常'
+                    : kind === 'dyn'
+                      ? '动态轮询异常'
+                      : '合集轮询异常',
             detail: health.lastError,
             tone: 'error',
         };
@@ -297,6 +307,49 @@ export function buildOnlinePolyline(
             return `${x.toFixed(1)},${y.toFixed(1)}`;
         })
         .join(' ');
+}
+
+/** 列表类型标签 */
+export function collectionKindLabel(kind: CollectionKind): string {
+    return kind === 'series' ? '系列' : '合集';
+}
+
+/**
+ * 单条合集监听的状态徽章
+ *
+ * 冷却中优先展示「退避中」并带上原因 (风控 / 网络 / 列表失效);
+ * 尚未成功过且有错误时展示失败; 其余按最近检查时间展示正常。
+ */
+export function describeCollectionHealth(
+    health: CollectionMonitorHealthView,
+    now = Date.now(),
+): HealthBadgeView {
+    if (health.backoffUntil && health.backoffUntil > now) {
+        return {
+            label: '退避中',
+            detail: `${health.lastError ?? '连续失败'} · ${formatUntil(health.backoffUntil, now)}重试`,
+            tone: 'warn',
+        };
+    }
+    if (health.consecutiveFailures > 0) {
+        return {
+            label: '失败',
+            detail: `${health.lastError ?? '检查失败'} · 连续失败 ${health.consecutiveFailures} 次`,
+            tone: 'error',
+        };
+    }
+    if (health.lastCheckAt === null) {
+        return {
+            label: '等待首轮',
+            detail: '尚未完成一次检查',
+            tone: 'idle',
+        };
+    }
+    return {
+        label: '正常',
+        detail: `最近检查 ${formatRelative(health.lastCheckAt, now)}`,
+        tone: 'ok',
+    };
 }
 
 /** 直播行筛选 */

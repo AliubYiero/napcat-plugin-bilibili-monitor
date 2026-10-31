@@ -1,4 +1,5 @@
 import type {
+    CollectionMonitorHealthView,
     FeedHealthView,
     LimitSessionView,
     LimitsView,
@@ -8,6 +9,8 @@ import type {
 import { describe, expect, it } from 'vitest';
 import {
     buildOnlinePolyline,
+    collectionKindLabel,
+    describeCollectionHealth,
     describeFeed,
     describeLogin,
     describePoll,
@@ -197,7 +200,7 @@ describe('上限与图表', () => {
     const session: LimitSessionView = {
         type: 'group',
         id: '1',
-        used: { live: 1, online: 0, dyn: 0 },
+        used: { live: 1, online: 0, dyn: 0, collection: 0 },
         limits: { live: 3 },
         unlimited: false,
     };
@@ -209,6 +212,7 @@ describe('上限与图表', () => {
                 live: { group: 5, private: 1 },
                 online: { group: 1, private: 0 },
                 dyn: { group: 1, private: 0 },
+                collection: { group: 1, private: 0 },
             },
         },
         sessions: [session],
@@ -308,5 +312,66 @@ describe('直播筛选', () => {
                 session: '',
             }),
         ).toHaveLength(0);
+    });
+});
+
+const collectionHealth = (
+    patch: Partial<CollectionMonitorHealthView> = {},
+): CollectionMonitorHealthView => ({
+    lastCheckAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    consecutiveFailures: 0,
+    backoffUntil: null,
+    ...patch,
+});
+
+describe('合集健康视图', () => {
+    const now = 1_700_000_000_000;
+
+    it('列表类型标签', () => {
+        expect(collectionKindLabel('series')).toBe('系列');
+        expect(collectionKindLabel('season')).toBe('合集');
+    });
+
+    it('冷却中优先展示退避与原因', () => {
+        const view = describeCollectionHealth(
+            collectionHealth({
+                lastCheckAt: now - 60_000,
+                lastError: '风控: 上游返回 -352',
+                consecutiveFailures: 4,
+                backoffUntil: now + 120_000,
+            }),
+            now,
+        );
+        expect(view.label).toBe('退避中');
+        expect(view.tone).toBe('warn');
+        expect(view.detail).toContain('风控');
+    });
+
+    it('连续失败但未冷却显示失败次数', () => {
+        const view = describeCollectionHealth(
+            collectionHealth({
+                lastCheckAt: now - 60_000,
+                lastError: '网络: timeout',
+                consecutiveFailures: 2,
+            }),
+            now,
+        );
+        expect(view.label).toBe('失败');
+        expect(view.tone).toBe('error');
+        expect(view.detail).toContain('2');
+    });
+
+    it('未检查过显示等待首轮, 成功显示正常', () => {
+        expect(
+            describeCollectionHealth(collectionHealth(), now).label,
+        ).toBe('等待首轮');
+        expect(
+            describeCollectionHealth(
+                collectionHealth({ lastCheckAt: now - 1_000 }),
+                now,
+            ).tone,
+        ).toBe('ok');
     });
 });

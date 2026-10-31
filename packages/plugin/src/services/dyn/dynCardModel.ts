@@ -943,3 +943,82 @@ export function buildDynCardModel(item: BiliDynamic): DynCardModel {
         forward,
     };
 }
+
+/**
+ * 稿件类卡片的输入 (与动态实体解耦)
+ *
+ * 合集监听拿到的只有稿件字段与 UP 名, 没有一个 `BiliDynamic` 可折叠,
+ * 因此单独开一个构造入口, 复用同一套媒体折叠与渲染管线。
+ */
+export interface ArchiveCardInput {
+    bvid: string;
+    title: string;
+    /** 封面 URL */
+    cover: string;
+    /** 封面右下角时长文案 (如 `12:34`) */
+    durationText: string;
+    /** 发布时间 (秒) */
+    pubdate: number;
+    /** 播放量 */
+    view: number;
+    /** 弹幕数; 上游未提供时传 null */
+    danmaku: number | null;
+    /** UP 名; 空串时用 mid 兜底 */
+    uname: string;
+    /** UP 的 uid (uname 缺失时的作者名兜底) */
+    mid: string;
+}
+
+/**
+ * 稿件 → 卡片模型
+ *
+ * 产出与动态里的视频卡完全同构: 作者位放 UP 名, 不标列表名,
+ * 载体卡是「视频」标签 (见 design D20, 零模板改动)。
+ */
+export function buildArchiveCardModel(
+    input: ArchiveCardInput,
+): DynCardModel {
+    const timeText = formatTime(input.pubdate * 1000);
+    const action = '投稿了视频';
+    const author: DynCardAuthor = {
+        name: input.uname || input.mid,
+        avatar: '',
+        isVip: false,
+        nameColor: null,
+        isSynthetic: false,
+    };
+    const jumpUrl = input.bvid
+        ? `https://www.bilibili.com/video/${input.bvid}`
+        : '';
+    return {
+        id: input.bvid,
+        kind: 'video',
+        jumpUrl,
+        author,
+        ornament: null,
+        timeText,
+        actionText: action,
+        headline: `[${timeText}] 「${author.name}」 ${action}`,
+        title: '',
+        topic: null,
+        body: null,
+        images: [],
+        allImages: [],
+        overflow: 0,
+        media: {
+            kind: 'video',
+            cover: normalizeImageUrl(input.cover),
+            title: input.title,
+            subtitle: '',
+            durationTime: input.durationText,
+            badge: '视频',
+            stats: [
+                statItem(input.view, 'play'),
+                statItem(input.danmaku ?? undefined, 'danmaku'),
+            ].filter((item): item is DynCardStat => item !== null),
+            jumpUrl,
+        },
+        reserve: null,
+        forward: null,
+    };
+}

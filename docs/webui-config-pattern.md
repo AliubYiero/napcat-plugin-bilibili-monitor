@@ -124,11 +124,11 @@ export const DEFAULT_PAGE: PageId = 'status';
 
 ## 七、监听状态页
 
-`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面三个 tab: 直播 / 动态 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014, 任务拆分见 `docs/monitors-page-plan.md`。
+`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面四个 tab: 直播 / 动态 / 合集 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014, 任务拆分见 `docs/monitors-page-plan.md`。
 
 ### 健康条
 
-- 四块: 直播轮询 / 动态轮询 / B 站登录 / 渲染服务。
+- 五块: 直播轮询 / 动态轮询 / 合集轮询 / B 站登录 / 渲染服务。
 - 状态胶囊 + 关键时间/错误; 无监听显示「空闲 (无监听)」, 未登录跳过动态轮询显示「跳过 (未登录)」, 不当作故障。
 - 健康信息只存内存, 统一标注「本次进程内」; 插件重载后显示「未知/尚未执行」。
 - 渲染服务只在页面打开/手动刷新时探测 (`GET /monitors/health?probe=1`), 结果缓存 60s; 10s 轮询用 `probe=0` 只读缓存。
@@ -147,16 +147,23 @@ export const DEFAULT_PAGE: PageId = 'status';
 - 逐主播健康只存内存; 未登录时新增返回明确错误。
 - 新增/删除语义与直播一致。
 
+### 合集 tab
+
+- 按列表聚合: 列表名/列表 id、UP 名/UID、类型 (系列/合集)、目标会话、最近检查、状态 (正常/退避中/失败)。
+- 状态徽章来自记录级健康 (`consecutiveFailures` / `backoffUntil`), 只存内存; 未登录时新增返回 `login_required`。
+- 新增弹窗类别三选一 (直播/动态/合集); 合集一侧接受链接或「UID + 列表 id」, 类型可留空自动识别。
+- 与指令共用同一套静默写入 (`addCollectionMonitors` / `removeCollectionMonitor`), 不出现两套语义。
+
 ### 上限 tab
 
-- 列出「有监听或显式上限」的会话 + 搜索; 三档显示已用/上限。
+- 列出「有监听或显式上限」的会话 + 搜索; 四档 (直播/同接/动态/合集) 显示已用/上限。
 - 默认值浅色标注、自定义值高亮; 单元格内联编辑 (0-50, Enter/失焦保存, Esc 取消), 每档可恢复默认。
 - 超管私聊显示 `∞` 且禁用编辑; 上下限与默认值由 `GET /monitors/limits` 的 `meta` 下发。
 
 ### 写操作
 
 - 业务写入走 `monitorWriteService`, 复用 store / 上限 / B 站校验; 不发 QQ 消息、不触发立即推送。
-- 添加基线与指令一致: 直播写房间快照, 动态记录当前页 id, 不补推历史。
+- 添加基线与指令一致: 直播写房间快照, 动态记录当前页 id, 合集记录首页最新稿件 bvid, 不补推历史。
 - 多目标新增逐目标执行, 部分成功即返回逐目标结果; 前端汇总展示失败原因。
 - 写操作完成后立即重拉当前 tab; 页面数据 10s 轮询, 隐藏暂停, 恢复可见补拉。
 
@@ -171,6 +178,9 @@ export const DEFAULT_PAGE: PageId = 'status';
 | `/monitors/live/:uid/online` | POST | 切换目标同接监听 |
 | `/monitors/dyn` | POST | 新增动态监听 (多目标) |
 | `/monitors/dyn/:uid/targets/:type/:id` | DELETE | 删除动态目标 |
+| `/monitors/collection` | GET | 合集监听 + 列表信息 + 记录级健康 |
+| `/monitors/collection` | POST | 新增合集监听 (链接或 uid + 列表 id, 静默建基线) |
+| `/monitors/collection/:mid/:kind/:listId/targets/:type/:id` | DELETE | 删除合集监听目标 |
 | `/monitors/limits` | POST | 设置会话某档上限 |
 | `/monitors/limits/:type/:id/:kind` | DELETE | 恢复某档默认上限 |
 

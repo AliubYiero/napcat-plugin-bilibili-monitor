@@ -4,7 +4,7 @@
  * 持久化到 data 目录的 bilibiliLimits.json,
  * 结构: { version: 1, data: BiliLimit[] }
  *
- * 三类上限 (直播/同接/动态) 合并存于一条记录, 按会话区分。
+ * 四类上限 (直播/同接/动态/合集) 合并存于一条记录, 按会话区分。
  *
  * 语义要点:
  * - 字段缺省表示跟随全局默认上限; `0` 是有效覆盖值, 不得视为缺省。
@@ -19,7 +19,7 @@ import { isPlainObject } from './storeFile';
 const BILI_LIMIT_FILENAME = 'bilibiliLimits.json';
 
 /** 上限类别 */
-export type BiliLimitKind = 'live' | 'online' | 'dyn';
+export type BiliLimitKind = 'live' | 'online' | 'dyn' | 'collection';
 
 /** 会话类型 */
 export type BiliSessionType = 'private' | 'group';
@@ -33,7 +33,12 @@ export interface BiliLimit {
 }
 
 /** 已知的上限类别 */
-const LIMIT_KINDS: BiliLimitKind[] = ['live', 'online', 'dyn'];
+const LIMIT_KINDS: BiliLimitKind[] = [
+    'live',
+    'online',
+    'dyn',
+    'collection',
+];
 
 /** 会话类型是否合法 */
 function isSessionType(v: unknown): v is BiliSessionType {

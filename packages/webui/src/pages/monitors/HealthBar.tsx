@@ -111,6 +111,10 @@ export default function HealthBar({
             title: '动态轮询',
             view: describePoll('dyn', health.dyn),
         },
+        {
+            title: '合集轮询',
+            view: describePoll('collection', health.collection),
+        },
         ...(health.dynMode === 'followFeed'
             ? [
                   {

@@ -30,6 +30,7 @@ import { pluginState } from './core/state';
 import { handleMessage } from './handlers/messageHandler';
 import { EventType } from './onebotEvent';
 import { registerApiRoutes } from './services/apiService';
+import { BiliCollectionPollingService } from './services/collection/pollingService';
 import { BiliDynamicPollingService } from './services/dyn/pollingService';
 import { initDynRuntime } from './services/dyn/runtimeService';
 import { BiliLivePollingService } from './services/live/pollingService';
@@ -129,6 +130,8 @@ export const plugin_init: PluginModule['plugin_init'] = async (
         BiliLivePollingService.getInstance().start();
         // 10. 启动动态轮询服务（监听主播动态发布并推送）
         BiliDynamicPollingService.getInstance().start();
+        // 11. 启动合集视频轮询服务（监听系列/合集新投稿并推送）
+        BiliCollectionPollingService.getInstance().start();
 
         ctx.logger.info('插件初始化完成');
     } catch (error) {
@@ -184,6 +187,7 @@ export const plugin_cleanup: PluginModule['plugin_cleanup'] = async (
         // 先停止轮询与扫码会话，再清理全局状态
         BiliLivePollingService.getInstance().stop();
         BiliDynamicPollingService.getInstance().stop();
+        BiliCollectionPollingService.getInstance().stop();
         loginService.stop();
         pluginState.cleanup();
         ctx.logger.info('插件已卸载');

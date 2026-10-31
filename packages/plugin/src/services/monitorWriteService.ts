@@ -26,6 +26,10 @@ import {
     mapToRoomInfo,
 } from '../store/biliLiveRoomStore';
 import {
+    removeCollectionLimit,
+    setCollectionLimit,
+} from './collection/limitService';
+import {
     getDynLimit,
     isDynLimitReached,
     removeDynLimit,
@@ -54,7 +58,12 @@ const MIN_LIMIT = 0;
 const MAX_LIMIT = 50;
 
 const SESSION_TYPES: MonitorSessionType[] = ['private', 'group'];
-const LIMIT_KINDS: MonitorLimitKind[] = ['live', 'online', 'dyn'];
+const LIMIT_KINDS: MonitorLimitKind[] = [
+    'live',
+    'online',
+    'dyn',
+    'collection',
+];
 
 function isNumericId(value: unknown): value is string {
     return typeof value === 'string' && /^\d+$/.test(value);
@@ -100,7 +109,7 @@ export function isLimitValue(value: unknown): value is number {
     );
 }
 
-function result(
+export function result(
     target: MonitorTargetInput,
     ok: boolean,
     message: string,
@@ -115,7 +124,7 @@ function result(
     };
 }
 
-function invalidResult(message: string): MonitorTargetResult {
+export function invalidResult(message: string): MonitorTargetResult {
     return {
         type: 'group',
         id: '',
@@ -125,7 +134,7 @@ function invalidResult(message: string): MonitorTargetResult {
     };
 }
 
-function dedupeTargets(
+export function dedupeTargets(
     targets: MonitorTargetInput[],
 ): MonitorTargetInput[] {
     const seen = new Set<string>();
@@ -540,6 +549,8 @@ export function setMonitorLimit(
         setLiveLimit(target.id, target.type, request.max);
     else if (kind === 'online')
         setOnlineLimit(target.id, target.type, request.max);
+    else if (kind === 'collection')
+        setCollectionLimit(target.id, target.type, request.max);
     else setDynLimit(target.id, target.type, request.max);
 
     pluginState.logger.info(
@@ -560,6 +571,7 @@ export function removeMonitorLimit(
     }
     if (kind === 'live') removeLiveLimit(id, type);
     else if (kind === 'online') removeOnlineLimit(id, type);
+    else if (kind === 'collection') removeCollectionLimit(id, type);
     else removeDynLimit(id, type);
 
     pluginState.logger.info(

@@ -99,5 +99,62 @@ export const bilibiliDynamicMonitor: Cmd = {
                 },
             ],
         },
+        {
+            groupName: '合集视频监听',
+            isAdmin: true,
+            instructions: [
+                {
+                    cmd: '#bili collection add <系列/合集链接>',
+                    desc: '添加 UP 主的系列或合集到合集监听',
+                },
+                {
+                    cmd: '#bili collection add <主播uid> <列表id> [series|season]',
+                    desc: '按 UID 与列表 id 添加, 省略类型时自动识别',
+                },
+                {
+                    cmd: '#bili collection remove <列表id> [series|season]',
+                    desc: '取消当前会话对某个列表的监听',
+                },
+            ],
+        },
+        {
+            groupName: '合集视频监听',
+            instructions: [
+                {
+                    cmd: '#bili collection list',
+                    desc: '查看当前会话正在监听的系列与合集',
+                },
+                {
+                    cmd: '#bili collection help',
+                    desc: '查看合集视频监听指令帮助',
+                },
+            ],
+        },
+        {
+            groupName: '监听管理指令',
+            isAdmin: true,
+            instructions: [
+                {
+                    cmd: '#bili collection max',
+                    desc: '查看当前会话的合集监听上限',
+                },
+            ],
+        },
+        {
+            groupName: '监听管理指令',
+            isSuperAdmin: true,
+            instructions: [
+                {
+                    cmd: '#bili collection max <监听数>',
+                    desc: '设置当前群合集监听上限',
+                    onlyGroup: true,
+                },
+                {
+                    cmd: '#bili collection max <监听数> <group|private> <id>',
+                    desc: '修改指定会话合集监听上限',
+                    onlyPrivate: true,
+                },
+            ],
+        },
     ],
 };

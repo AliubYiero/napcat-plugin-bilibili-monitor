@@ -26,6 +26,7 @@ import {
     sendReplyByToInfo,
 } from '../../utils/messageSend';
 import { buildChangeMessage } from '../live/pushCardService';
+import { extractBvid, rememberVideoPushed } from '../videoDedupe';
 import { buildDynCardModel, type DynCardModel } from './dynCardModel';
 import { renderDynCard } from './dynCardService';
 import type { ParsedDyn } from './parserService';
@@ -264,6 +265,8 @@ export async function pushDynToTargets(
         return delivered;
     };
 
+    let sentAny = false;
+
     for (const toInfo of targets) {
         try {
             if (
@@ -285,6 +288,7 @@ export async function pushDynToTargets(
                         toInfo,
                         message,
                     );
+                    sentAny = true;
                     continue;
                 }
             }
@@ -295,6 +299,7 @@ export async function pushDynToTargets(
                     toInfo,
                     message,
                 );
+                sentAny = true;
             }
         } catch (err) {
             pluginState.logger.error(
@@ -302,6 +307,15 @@ export async function pushDynToTargets(
                 err,
             );
         }
+    }
+
+    // 与合集推送共享去重表: 真发出去了才登记, 否则会吞掉合集侧本该推的那条 (D11)
+    if (
+        sentAny &&
+        (dyn.kind === 'video' || dyn.kind === 'ugc_season')
+    ) {
+        const bvid = extractBvid(dyn.jumpUrl);
+        if (bvid) rememberVideoPushed(hostUid, bvid);
     }
 }
 

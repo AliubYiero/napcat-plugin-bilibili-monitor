@@ -23,7 +23,7 @@ const PROBE_MARKUP: FragmentMarkup = {
     selector: '#render-probe',
 };
 
-type PollKind = 'live' | 'dyn';
+type PollKind = 'live' | 'dyn' | 'collection';
 
 interface MutablePollHealth extends PollHealth {
     idle: boolean;
@@ -77,6 +77,7 @@ export class HealthSnapshot {
     private polls: Record<PollKind, MutablePollHealth> = {
         live: emptyPoll(),
         dyn: emptyPoll(),
+        collection: emptyPoll(),
     };
 
     private dynUids = new Map<string, DynUidHealthView>();
@@ -253,7 +254,11 @@ export class HealthSnapshot {
     }
 
     reset(): void {
-        this.polls = { live: emptyPoll(), dyn: emptyPoll() };
+        this.polls = {
+            live: emptyPoll(),
+            dyn: emptyPoll(),
+            collection: emptyPoll(),
+        };
         this.dynUids.clear();
         this.feed = emptyFeedHealth();
         this.render = {
