@@ -189,11 +189,41 @@ export default function CollectionTab({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-2.5">
-                                                <div className="text-gray-800 dark:text-gray-200">
-                                                    {row.uname}
-                                                </div>
-                                                <div className="mt-0.5 text-[11px] text-gray-400">
-                                                    UID {row.mid}
+                                                <div className="flex items-center gap-2.5">
+                                                    <div className="relative flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 text-xs text-gray-400 dark:bg-white/[0.06]">
+                                                        {row.uname.slice(
+                                                            0,
+                                                            1,
+                                                        )}
+                                                        {row.avatar && (
+                                                            <img
+                                                                src={
+                                                                    row.avatar
+                                                                }
+                                                                alt=""
+                                                                className="absolute inset-0 h-full w-full object-cover"
+                                                                loading="lazy"
+                                                                referrerPolicy="no-referrer"
+                                                                onError={(
+                                                                    event,
+                                                                ) => {
+                                                                    event.currentTarget.style.display =
+                                                                        'none';
+                                                                }}
+                                                            />
+                                                        )}
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <div className="truncate font-medium text-gray-800 dark:text-gray-200">
+                                                            {
+                                                                row.uname
+                                                            }
+                                                        </div>
+                                                        <div className="font-mono text-[11px] text-gray-400">
+                                                            UID{' '}
+                                                            {row.mid}
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-gray-500 dark:text-gray-400">

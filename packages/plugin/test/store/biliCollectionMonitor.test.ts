@@ -164,3 +164,146 @@ describe('loadFromFile 清洗', () => {
         expect(store.get()[0]?.lastSeenAt).toBe(0);
     });
 });
+
+/**
+ * UP 身份 (uname / avatar) 三态
+ *
+ * 缺失 = 尚未抓取 (存量记录, 下轮检查补抓); '' = 抓过但没拿到 (不再重试);
+ * 有值 = 正常。三态靠「键在不在」区分, 故加载时缺失必须不写键。
+ */
+describe('UP 身份三态', () => {
+    const IDENTITY = {
+        uname: '小栞',
+        avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+    };
+
+    it('新增时带上身份字段落盘', () => {
+        expect(
+            store.add(KEY, '系列A', GROUP, BASELINE, IDENTITY),
+        ).toBe(true);
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: [
+                {
+                    ...KEY,
+                    name: '系列A',
+                    ...IDENTITY,
+                    to: [{ id: '100', type: 'group' }],
+                    ...BASELINE,
+                },
+            ],
+        });
+    });
+
+    it('未提供身份时不写键 (仍是待补抓态)', () => {
+        store.add(KEY, '系列A', GROUP, BASELINE);
+        const record = store.find(KEY.mid, KEY.kind, KEY.listId);
+
+        expect(record && 'uname' in record).toBe(false);
+        expect(record && 'avatar' in record).toBe(false);
+    });
+
+    it('空串身份也要落盘 (抓过但没拿到, 之后不再重试)', () => {
+        store.add(KEY, '系列A', GROUP, BASELINE, {
+            uname: '',
+            avatar: '',
+        });
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: [
+                {
+                    ...KEY,
+                    name: '系列A',
+                    uname: '',
+                    avatar: '',
+                    to: [{ id: '100', type: 'group' }],
+                    ...BASELINE,
+                },
+            ],
+        });
+    });
+
+    it('合并第二个会话时补写缺失的身份', () => {
+        store.add(KEY, '系列A', GROUP, BASELINE);
+        store.add(KEY, '系列A', PRIVATE, BASELINE, IDENTITY);
+
+        expect(
+            store.find(KEY.mid, KEY.kind, KEY.listId),
+        ).toMatchObject(IDENTITY);
+    });
+
+    it('updateIdentity 有变化才落盘', () => {
+        store.add(KEY, '系列A', GROUP, BASELINE);
+
+        expect(
+            store.updateIdentity(KEY, {
+                uname: '小栞',
+                avatar: '',
+            }),
+        ).toBe(true);
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: [
+                {
+                    ...KEY,
+                    name: '系列A',
+                    uname: '小栞',
+                    avatar: '',
+                    to: [{ id: '100', type: 'group' }],
+                    ...BASELINE,
+                },
+            ],
+        });
+        expect(
+            store.updateIdentity(KEY, { uname: '小栞', avatar: '' }),
+        ).toBe(false);
+    });
+
+    it('记录不存在时 updateIdentity 返回 false', () => {
+        expect(
+            store.updateIdentity(KEY, { uname: 'x', avatar: 'y' }),
+        ).toBe(false);
+    });
+
+    it('加载时只保留字符串, 缺失与非字符串都不写键', () => {
+        seedFile(FILE, {
+            version: 1,
+            data: [
+                { ...KEY, name: '待补抓', to: [GROUP] },
+                {
+                    ...KEY,
+                    listId: '3',
+                    name: '抓过为空',
+                    uname: '',
+                    avatar: '',
+                    to: [GROUP],
+                },
+                {
+                    ...KEY,
+                    listId: '4',
+                    name: '正常',
+                    uname: '小栞',
+                    avatar: 'a.jpg',
+                    to: [GROUP],
+                },
+                {
+                    ...KEY,
+                    listId: '5',
+                    name: '脏数据',
+                    uname: 5,
+                    avatar: null,
+                    to: [GROUP],
+                },
+            ],
+        });
+        store.reload();
+
+        const [pending, empty, ok, dirty] = store.get();
+        expect(pending && 'uname' in pending).toBe(false);
+        expect(pending && 'avatar' in pending).toBe(false);
+        expect(empty).toMatchObject({ uname: '', avatar: '' });
+        expect(ok).toMatchObject({ uname: '小栞', avatar: 'a.jpg' });
+        expect(dirty && 'uname' in dirty).toBe(false);
+        expect(dirty && 'avatar' in dirty).toBe(false);
+    });
+});

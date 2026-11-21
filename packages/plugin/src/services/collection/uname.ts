@@ -1,13 +1,36 @@
 /**
- * UP 名解析
+ * UP 身份解析 (名字 + 头像)
  *
- * 合集记录只存 mid (design D14), 不额外存主播名: 上游两个列表接口都不
- * 返回 UP 名, 单独为此拉一次空间接口不划算。改为复用已有的监听记录 ——
- * 同一 UP 若同时被直播或动态监听, 名字就是现成的; 都没有时回落 mid。
+ * 合集记录自带 uname/avatar (加监听时抓一次, 存量记录检查时补抓), 优先用它;
+ * 缺失时沿用旧回退链 —— 同一 UP 若同时被直播或动态监听, 名字就是现成的,
+ * 都没有时回落 mid。头像只有记录这一个来源, 没有则留空由展示侧画占位。
  */
 
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { BiliLiveMonitorStore } from '../../store/biliLiveMonitorStore';
+
+/** 合集记录里参与身份解析的部分 */
+export interface CollectionIdentitySource {
+    mid: string;
+    uname?: string;
+    avatar?: string;
+}
+
+/**
+ * 解析合集记录要展示的 UP 身份
+ *
+ * @param monitor 合集监听记录 (可只给 mid, 此时全走回退链)
+ * @returns 名字永不为空 (兜底 mid), 头像缺失即空串
+ */
+export function resolveCollectionIdentity(
+    monitor: CollectionIdentitySource,
+): { uname: string; avatar: string } {
+    const mid = monitor.mid || '';
+    return {
+        uname: monitor.uname || resolveUname(mid) || mid,
+        avatar: monitor.avatar ?? '',
+    };
+}
 
 /** 从本地监听记录里找 UP 名, 找不到返回空串 */
 export function resolveUname(mid: string): string {

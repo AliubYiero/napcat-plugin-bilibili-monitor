@@ -21,10 +21,12 @@ import {
     api_getSeriesInfo,
     type CollectionListInfo,
 } from '../../api/collectionApi';
+import { api_getUserCard } from '../../api/getUserCard';
 import { pluginState } from '../../core/state';
 import {
     BiliCollectionMonitorStore,
     COLLECTION_KINDS,
+    type CollectionIdentity,
 } from '../../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import {
@@ -228,6 +230,47 @@ async function resolveList(
     }
 }
 
+/**
+ * 取 UP 的身份 (名字 + 头像)
+ *
+ * 加监听时抓一次并缓存进记录 (design D3)。已有记录抓过身份时直接复用,
+ * 因此重复添加同一条监听不会再打接口 (票 User Story 7)。抓取失败记空串
+ * 并告警, 绝不阻断添加 —— 头像只是卡片装饰。
+ */
+async function fetchCollectionIdentity(
+    mid: string,
+    kind: CollectionKind,
+    listId: string,
+): Promise<CollectionIdentity> {
+    const existing = BiliCollectionMonitorStore.getInstance().find(
+        mid,
+        kind,
+        listId,
+    );
+    if (existing?.avatar !== undefined) {
+        return {
+            uname: existing.uname ?? '',
+            avatar: existing.avatar,
+        };
+    }
+
+    try {
+        const res = await api_getUserCard(mid);
+        if (res.code === 0 && res.data) {
+            return { uname: res.data.name, avatar: res.data.avatar };
+        }
+        pluginState.logger.warn(
+            `(；′⌒\`) 获取 UP 用户卡片失败 (mid=${mid}, code=${res.code}): ${res.message ?? ''}`,
+        );
+    } catch (err) {
+        pluginState.logger.warn(
+            `(；′⌒\`) 获取 UP 用户卡片异常 (mid=${mid}):`,
+            err,
+        );
+    }
+    return { uname: '', avatar: '' };
+}
+
 /** 从请求里取出列表身份 (链接优先) */
 function parseRequestIdentity(request: AddCollectionMonitorRequest): {
     mid: string;
@@ -358,6 +401,13 @@ export async function addCollectionMonitors(
         );
     }
 
+    // 与写记录同一事务: 先拿身份, 再逐目标落盘 (失败已收敛为空串)
+    const upIdentity = await fetchCollectionIdentity(
+        mid,
+        resolved.kind,
+        listId,
+    );
+
     const kindLabel = COLLECTION_KIND_LABELS[resolved.kind];
     for (const decision of pending) {
         const { target } = decision;
@@ -366,6 +416,7 @@ export async function addCollectionMonitors(
             resolved.name,
             target,
             resolved.baseline,
+            upIdentity,
         );
         forgetCollectionHealth(
             collectionKey(mid, resolved.kind, listId),

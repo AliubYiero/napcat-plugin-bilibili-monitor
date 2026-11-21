@@ -7,10 +7,12 @@
  * 失败直接抛出, 由调用方记健康状态。
  */
 
+import { api_getUserCard } from '../../api/getUserCard';
 import { pluginState } from '../../core/state';
 import {
     type BiliCollectionMonitor,
     BiliCollectionMonitorStore,
+    type CollectionIdentity,
 } from '../../store/biliCollectionMonitorStore';
 import { sleep } from '../../utils/sleep';
 import { DYN_PUSH_INTERVAL_MS } from '../dyn/pushPacing';
@@ -18,7 +20,49 @@ import { fetchCollectionPage } from './fetchService';
 import { collectionKey } from './health';
 import { pushArchiveToTargets } from './pushService';
 import { selectNewArchives } from './selection';
-import { resolveUname } from './uname';
+import { resolveCollectionIdentity } from './uname';
+
+/**
+ * 存量记录补抓 UP 身份 (design D4)
+ *
+ * 只在 `uname` 键缺失 (旧版本写的记录) 时抓一次, 抓到什么就写回什么 ——
+ * 空串同样落盘, 表示「抓过但没拿到」, 之后不再重试 (design D2 的三态)。
+ * 抓取失败也不抛错: 身份只是展示用, 不该拖垮检查轮。
+ */
+async function backfillIdentity(
+    monitor: BiliCollectionMonitor,
+): Promise<void> {
+    if (monitor.uname !== undefined) return;
+
+    let identity: CollectionIdentity = { uname: '', avatar: '' };
+    try {
+        const res = await api_getUserCard(monitor.mid);
+        if (res.code === 0 && res.data) {
+            identity = {
+                uname: res.data.name,
+                avatar: res.data.avatar,
+            };
+        } else {
+            pluginState.logger.warn(
+                `(；′⌒\`) 补抓 UP 用户卡片失败 (mid=${monitor.mid}, code=${res.code}): ${res.message ?? ''}`,
+            );
+        }
+    } catch (err) {
+        pluginState.logger.warn(
+            `(；′⌒\`) 补抓 UP 用户卡片异常 (mid=${monitor.mid}):`,
+            err,
+        );
+    }
+
+    BiliCollectionMonitorStore.getInstance().updateIdentity(
+        {
+            mid: monitor.mid,
+            kind: monitor.kind,
+            listId: monitor.listId,
+        },
+        identity,
+    );
+}
 
 /**
  * 检查一条记录并按需推送
@@ -29,6 +73,9 @@ export async function checkCollectionRecord(
     monitor: BiliCollectionMonitor,
     shouldAbort: () => boolean = () => false,
 ): Promise<number> {
+    // 存量记录在这一轮把缺失的身份补上, 再继续常规检查
+    await backfillIdentity(monitor);
+
     const { mid, kind, listId } = monitor;
     const data = await fetchCollectionPage(mid, kind, listId);
 
@@ -42,7 +89,7 @@ export async function checkCollectionRecord(
         return 0;
     }
 
-    const uname = resolveUname(mid);
+    const { uname, avatar } = resolveCollectionIdentity(monitor);
     const key = collectionKey(mid, kind, listId);
     pluginState.logger.info(
         `合集 ${key} 发现 ${selection.fresh.length} 条新稿件, 开始推送`,
@@ -58,6 +105,7 @@ export async function checkCollectionRecord(
                 archive,
                 uname,
                 mid,
+                avatar,
                 monitor.to,
             );
             lastPushed = index;
