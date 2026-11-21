@@ -126,6 +126,40 @@ describe('buildDynCardModel 时间与头部', () => {
         );
     });
 
+    it('作者名缺失时头部行与作者位都回退到作者 id', () => {
+        const model = buildDynCardModel(
+            makeDynamic({
+                author: '',
+                authorMid: '690608693',
+                pubTs: PUB_TS,
+                type: 'DYNAMIC_TYPE_DRAW',
+                major: opusMajor({ summary: desc('正文') }),
+            }),
+        );
+        expect(model.author.name).toBe('690608693');
+        expect(model.headline).toBe(
+            `[${PUB_TIME}] 「690608693」 发送了动态`,
+        );
+    });
+
+    it('转发子卡的作者名回退到原作者 id, 不借外层作者', () => {
+        const model = buildDynCardModel(
+            makeDynamic({
+                type: 'DYNAMIC_TYPE_FORWARD',
+                author: '转发者',
+                authorMid: '690608693',
+                desc: desc('转发语'),
+                orig: makeDynamic({
+                    type: 'DYNAMIC_TYPE_DRAW',
+                    author: '',
+                    authorMid: '1550656130',
+                    major: opusMajor({ summary: desc('原动态正文') }),
+                }),
+            }),
+        );
+        expect(model.forward?.author?.name).toBe('1550656130');
+    });
+
     it('优先用接口给的动作文案', () => {
         const item = makeDynamic({
             type: 'DYNAMIC_TYPE_DRAW',
