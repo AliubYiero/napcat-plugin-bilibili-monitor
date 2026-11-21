@@ -7,12 +7,10 @@
  * 失败直接抛出, 由调用方记健康状态。
  */
 
-import { api_getUserCard } from '../../api/getUserCard';
 import { pluginState } from '../../core/state';
 import {
     type BiliCollectionMonitor,
     BiliCollectionMonitorStore,
-    type CollectionIdentity,
 } from '../../store/biliCollectionMonitorStore';
 import { sleep } from '../../utils/sleep';
 import { DYN_PUSH_INTERVAL_MS } from '../dyn/pushPacing';
@@ -20,7 +18,10 @@ import { fetchCollectionPage } from './fetchService';
 import { collectionKey } from './health';
 import { pushArchiveToTargets } from './pushService';
 import { selectNewArchives } from './selection';
-import { resolveCollectionIdentity } from './uname';
+import {
+    fetchCollectionIdentity,
+    resolveCollectionIdentity,
+} from './uname';
 
 /**
  * 存量记录补抓 UP 身份 (design D4)
@@ -34,25 +35,8 @@ async function backfillIdentity(
 ): Promise<void> {
     if (monitor.uname !== undefined) return;
 
-    let identity: CollectionIdentity = { uname: '', avatar: '' };
-    try {
-        const res = await api_getUserCard(monitor.mid);
-        if (res.code === 0 && res.data) {
-            identity = {
-                uname: res.data.name,
-                avatar: res.data.avatar,
-            };
-        } else {
-            pluginState.logger.warn(
-                `(；′⌒\`) 补抓 UP 用户卡片失败 (mid=${monitor.mid}, code=${res.code}): ${res.message ?? ''}`,
-            );
-        }
-    } catch (err) {
-        pluginState.logger.warn(
-            `(；′⌒\`) 补抓 UP 用户卡片异常 (mid=${monitor.mid}):`,
-            err,
-        );
-    }
+    // 失败已收敛为空串 (补抓也只在 uname 键缺失时发生一次)
+    const identity = await fetchCollectionIdentity(monitor.mid);
 
     BiliCollectionMonitorStore.getInstance().updateIdentity(
         {

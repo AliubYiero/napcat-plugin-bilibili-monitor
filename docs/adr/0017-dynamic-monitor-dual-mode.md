@@ -27,7 +27,7 @@ B 站自己用的另一条路是「关注列表的动态更新」: 先问一次�
 
 关注流模式的一轮分两步: 先 `feed/all/update?update_baseline=<b>` 探测, `update_num === 0` 直接结束 (空轮次几乎零成本); 非 0 才取 `feed/all?update_baseline=<b>&offset=<o>`, 按 `update_num` 取前 N 条为新动态。**不再多发第三次请求** —— `feed/all` 带 `update_baseline` 时响应本身就同时给出 `update_num` 与新的 `update_baseline`。
 
-> 注: 本条「按 `update_num` 取前 N 条为新动态」已由 [ADR 0019](0019-dyn-novelty-ownership-and-dedupe.md) 取代：新颖性改由已推 id 集合判定，`update_num` 只用于状态展示。
+> 注: 本条已由 [ADR 0019](0019-dyn-novelty-ownership-and-dedupe.md) 取代：不再请求 `feed/all/update`，新颖性改由已推 id 集合判定，`update_num` 改从 `feed/all` 首页响应采集且只用于状态展示。
 
 ### 2. 复用唯一 B 站账号, 不做双账号槽
 

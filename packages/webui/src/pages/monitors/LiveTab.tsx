@@ -15,6 +15,7 @@ import {
     IconSearch,
     IconTrash,
 } from '../../components/Icons';
+import UserAvatar from '../../components/UserAvatar';
 import type { SessionInfo } from '../../types';
 import {
     buildOnlinePolyline,
@@ -363,22 +364,10 @@ function FragmentRow({
                 </td>
                 <td className="sticky left-8 z-10 bg-white px-3 py-2.5 dark:bg-[#1e1e20]">
                     <div className="flex items-center gap-2.5">
-                        <div className="relative flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 text-xs text-gray-400 dark:bg-white/[0.06]">
-                            {row.uname.slice(0, 1)}
-                            {row.avatar && (
-                                <img
-                                    src={row.avatar}
-                                    alt=""
-                                    className="absolute inset-0 h-full w-full object-cover"
-                                    loading="lazy"
-                                    referrerPolicy="no-referrer"
-                                    onError={(event) => {
-                                        event.currentTarget.style.display =
-                                            'none';
-                                    }}
-                                />
-                            )}
-                        </div>
+                        <UserAvatar
+                            name={row.uname}
+                            avatar={row.avatar}
+                        />
                         <div className="min-w-0">
                             <div className="truncate font-medium text-gray-800 dark:text-gray-200">
                                 {row.uname}

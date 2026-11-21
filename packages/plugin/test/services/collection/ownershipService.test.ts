@@ -2,7 +2,7 @@
  * 视频归属判定 (design D18b - D18g)
  *
  * 合同: 给定 UP 的 mid 与 bvid, 回答「这条稿件是否已经由某个受监听列表负责」。
- * 命中即动态侧整条让位, 未命中照常从动态侧推送。
+ * 命中只说明「由该列表负责」; 是否让位由推送层按会话裁决, 未命中照常从动态侧推送。
  *
  * 两级判定 (D18c): 先看本地有没有该 UP 的合集监听记录, 没有就直接判未命中
  * —— 绝不能为此打接口; 有记录才发请求。
@@ -35,6 +35,7 @@ import { api_getSeriesArchives } from '../../../src/api/collectionApi';
 import { api_getVideoInfo } from '../../../src/api/getVideoInfo';
 import {
     getOwnershipCacheSize,
+    isOwnershipCoveredForTarget,
     isVideoInMonitoredList,
     OWNERSHIP_CACHE_MAX,
     resetOwnershipCache,
@@ -71,10 +72,7 @@ function videoInfo(seasonId: string | null, ownerMid = '1') {
         data: {
             bvid: 'BV1',
             ownerMid,
-            ownerName: 'UP',
-            ownerFace: '',
             seasonId,
-            seasonTitle: seasonId === null ? null : '合集',
         },
     };
 }
@@ -115,6 +113,7 @@ describe('本地门槛 (D18c)', () => {
             owned: false,
             kind: null,
             listId: null,
+            mid: null,
         });
         expect(api_getVideoInfo).not.toHaveBeenCalled();
         expect(api_getSeriesArchives).not.toHaveBeenCalled();
@@ -144,6 +143,7 @@ describe('合集归属 (D18d)', () => {
             owned: true,
             kind: 'season',
             listId: '300',
+            mid: '1',
         });
         expect(api_getVideoInfo).toHaveBeenCalledTimes(1);
         expect(api_getSeriesArchives).not.toHaveBeenCalled();
@@ -196,6 +196,7 @@ describe('系列归属 (D18d)', () => {
             owned: true,
             kind: 'series',
             listId: '7',
+            mid: '1',
         });
         expect(api_getSeriesArchives).toHaveBeenCalledTimes(1);
         expect(
@@ -317,6 +318,7 @@ describe('查询失败按未命中处理 (D18f)', () => {
             owned: true,
             kind: 'series',
             listId: '8',
+            mid: '1',
         });
     });
 });
@@ -437,6 +439,7 @@ describe('UGC_SEASON 的 mid 不可信 (D18c)', () => {
             owned: true,
             kind: 'season',
             listId: '300',
+            mid: '1',
         });
         expect(api_getVideoInfo).toHaveBeenCalledTimes(1);
         expect(api_getSeriesArchives).not.toHaveBeenCalled();
@@ -459,6 +462,7 @@ describe('UGC_SEASON 的 mid 不可信 (D18c)', () => {
             owned: true,
             kind: 'series',
             listId: '7',
+            mid: '1',
         });
         // 枚举必须拿 UP 的 mid, 不能拿动态里那个 aid
         expect(
@@ -518,5 +522,44 @@ describe('UGC_SEASON 的 mid 不可信 (D18c)', () => {
         expect(fakeLogger.warn).toHaveBeenCalledWith(
             expect.stringContaining('没有作者 mid'),
         );
+    });
+});
+
+describe('逐目标让位判据 (D18b)', () => {
+    const HIT = {
+        owned: true as const,
+        kind: 'season' as const,
+        listId: '300',
+        mid: '1',
+    };
+
+    it('只有监听了命中列表的会话才被覆盖', () => {
+        monitor('1', 'season', '300');
+
+        expect(isOwnershipCoveredForTarget(HIT, GROUP)).toBe(true);
+        expect(
+            isOwnershipCoveredForTarget(HIT, {
+                id: '200',
+                type: 'group',
+            }),
+        ).toBe(false);
+        // 同 id 但会话类型不同也不算同一个接收方
+        expect(
+            isOwnershipCoveredForTarget(HIT, {
+                id: '100',
+                type: 'private',
+            }),
+        ).toBe(false);
+    });
+
+    it('未命中、缺 mid 或记录已不在时都不覆盖', () => {
+        expect(
+            isOwnershipCoveredForTarget(
+                { owned: false, kind: null, listId: null, mid: null },
+                GROUP,
+            ),
+        ).toBe(false);
+        // store 里没有这条记录: 宁可多推一条, 也不静默丢
+        expect(isOwnershipCoveredForTarget(HIT, GROUP)).toBe(false);
     });
 });

@@ -12,6 +12,7 @@
  */
 
 import type { CollectionKind } from 'shared';
+import { toStringValue } from '../utils/normalizeValue';
 import authRequest from './authRequest';
 import { signWbiParams } from './wbiSign';
 
@@ -132,15 +133,6 @@ function toNumber(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value)
         ? value
         : 0;
-}
-
-/** 字符串字段兜底 (上游偶尔把 id 写成数字) */
-function toStringValue(value: unknown): string {
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(value);
-    }
-    return '';
 }
 
 /** 归一稿件条目 */

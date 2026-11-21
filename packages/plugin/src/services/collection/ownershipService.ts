@@ -2,7 +2,8 @@
  * 视频归属判定 (design D18b - D18g)
  *
  * 回答一个问题: 「这条稿件是否已经由某个**受监听**的合集/系列负责?」
- * 命中则动态侧对该稿件整体让位 (交给合集侧推), 未命中照常从动态侧推。
+ * 命中则「也在监听该列表」的会话从动态侧让位 (交给合集侧推); 没监听该
+ * 列表的会话照常从动态侧收到 —— 让位是按会话的, 不是整条丢弃。
  *
  * 两级结构 (D18c):
  * 1. 本地门槛: 该 UP 没有任何合集监听记录 → 直接未命中, **不产生请求**。
@@ -45,6 +46,13 @@ export interface OwnershipResult {
     kind: CollectionKind | null;
     /** 命中的 series_id / season_id; 未命中为 null */
     listId: string | null;
+    /**
+     * 命中时该列表所属 UP 的真实 mid; 未命中为 null
+     *
+     * UGC_SEASON 动态的 hostUid 是稿件 aid, 这里存的是 view 换出的真实
+     * mid —— 逐目标判断「该会话是否监听了这个列表」要用它作 store 键。
+     */
+    mid: string | null;
 }
 
 /** 未命中 (共享只读值, 调用方不要修改) */
@@ -52,6 +60,7 @@ export const OWNERSHIP_MISS: OwnershipResult = {
     owned: false,
     kind: null,
     listId: null,
+    mid: null,
 };
 
 /** 判定选项 */
@@ -283,6 +292,7 @@ export async function isVideoInMonitoredList(
                 owned: true,
                 kind: 'season',
                 listId: hit.listId,
+                mid: authorMid,
             };
             remember(key, result);
             return result;
@@ -303,6 +313,7 @@ export async function isVideoInMonitoredList(
             owned: true,
             kind: 'series',
             listId: found.listId,
+            mid: authorMid,
         };
         remember(key, result);
         return result;
@@ -311,4 +322,37 @@ export async function isVideoInMonitoredList(
     // ⑥ 未命中: 有请求失败时不入缓存, 下一轮重新问 (宁可多打一次请求)
     if (!failed) remember(key, OWNERSHIP_MISS);
     return OWNERSHIP_MISS;
+}
+
+/**
+ * 该推送目标是否要因归属让位 (逐会话判据)
+ *
+ * 归属回答「这条稿件归谁推」, 但这个问题的答案取决于「该会话有没有监听
+ * 命中的列表」: 同一会话开了全量订阅、另一个会话监听了该合集时, 前者
+ * 应照常从动态侧收到, 后者交给合集侧 —— 两边各收到恰好一次。
+ *
+ * 纯查询, 只读合集监听记录; 命中记录不存在时按未覆盖处理 (宁可从动态侧
+ * 多推一条, 也不静默丢)。
+ */
+export function isOwnershipCoveredForTarget(
+    result: OwnershipResult,
+    toInfo: { id: string; type: 'private' | 'group' },
+): boolean {
+    if (
+        !result.owned ||
+        !result.mid ||
+        !result.kind ||
+        !result.listId
+    ) {
+        return false;
+    }
+    const monitor = monitorStore().find(
+        result.mid,
+        result.kind,
+        result.listId,
+    );
+    if (!monitor) return false;
+    return monitor.to.some(
+        (to) => to.id === toInfo.id && to.type === toInfo.type,
+    );
 }

@@ -11,6 +11,7 @@
  * 由调用方决定记空串还是提示 —— 头像抓不到不该阻断加监听。
  */
 
+import { toStringValue } from '../utils/normalizeValue';
 import authRequest from './authRequest';
 
 /** 用户卡片地址 */
@@ -43,15 +44,6 @@ interface RawUserCardResponse {
     code: number;
     message?: string;
     data?: { card?: RawCard };
-}
-
-/** 字符串字段兜底 (上游偶尔把 mid 写成数字) */
-function toStringValue(value: unknown): string {
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(value);
-    }
-    return '';
 }
 
 /**
