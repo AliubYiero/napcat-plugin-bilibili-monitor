@@ -8,7 +8,8 @@
  * 4. 取流结束立即把本轮新 id 全部登记进集合 (与推送解耦)
  * 5. 分发 (集合原本为空时只登记不推送):
  *    - 逐主播推送: 只推「监听列表里且不在全量订阅会话」的目标
- *    - 全量订阅: 把本轮的关注流动态推给所有开启的会话 (每会话上限 20 条)
+ *    - 全量订阅: 把本轮的关注流动态推给所有开启的会话 (普通与视频/合集
+ *      各 20 条独立配额, 超出逐条告警)
  * 6. 推进基线; 不推进时把本轮刚登记的那批 id 回滚掉
  *
  * 与逐主播模式的区别: 一条请求覆盖全部主播, 因此可以把检测频率提得很高。
@@ -48,8 +49,16 @@ import {
 /** 单轮最多翻页数 (每页约 20 条, 远超正常更新量) */
 const MAX_PAGES = 5;
 
-/** 全量订阅每会话每轮最多推送条数 */
-const MAX_ALL_PER_SESSION = 20;
+/** 全量订阅每会话每轮最多推送的普通动态条数 */
+export const MAX_ALL_PER_SESSION = 20;
+
+/**
+ * 全量订阅每会话每轮最多推送的视频/合集类动态条数
+ *
+ * 与普通动态分开计量: 合计仍有界 (至多两条配额之和), 但合集视频不会
+ * 被同期大量普通动态挤出窗口 (D15)。
+ */
+export const MAX_ALL_VIDEO_PER_SESSION = 20;
 
 /** 一轮取流与分发的失败/中断信号 (纯数据, 便于单测) */
 export interface FeedRoundFlags {
@@ -149,6 +158,66 @@ export function hasFreshId(
         if (id && !seen.has(id)) return true;
     }
     return false;
+}
+
+/** 视频/合集类动态: 全量订阅里单独计量 (D15) */
+const VIDEO_CLASS_KINDS: ReadonlySet<ParsedDyn['kind']> = new Set([
+    'video',
+    'ugc_season',
+]);
+
+/** 一轮配额选择的结果 */
+export interface CapSelection {
+    /** 保留项 (按发布时间旧 → 新, 即推送顺序) */
+    kept: PreparedItem[];
+    /** 超出配额的条目 (同样按旧 → 新, 供调用方逐条告警) */
+    dropped: PreparedItem[];
+}
+
+/**
+ * 按两条独立配额选择本轮要推送的条目 (纯函数, D15)
+ *
+ * 普通动态与视频/合集类各有一份配额, 都按发布时间从新到旧取满; 两类
+ * 合计仍有界, 但视频/合集不会被同期大量普通动态挤出窗口。
+ *
+ * 返回的保留项按发布时间旧 → 新排列, 与取流顺序一致 (推送仍按时间
+ * 先后发生); 丢弃项同样按旧 → 新, 逐条可枚举, 带 id 与 kind。
+ */
+export function selectWithinCap(
+    items: PreparedItem[],
+    normalCap: number,
+    videoCap: number,
+): CapSelection {
+    const normal: PreparedItem[] = [];
+    const video: PreparedItem[] = [];
+    for (const entry of items) {
+        if (VIDEO_CLASS_KINDS.has(entry.parsed.kind)) {
+            video.push(entry);
+        } else {
+            normal.push(entry);
+        }
+    }
+    const byPubTs = (a: PreparedItem, b: PreparedItem) =>
+        a.parsed.pubTs - b.parsed.pubTs;
+    normal.sort(byPubTs);
+    video.sort(byPubTs);
+
+    const split = (entries: PreparedItem[], cap: number) => {
+        const cut = Math.max(0, entries.length - Math.max(0, cap));
+        return {
+            kept: entries.slice(cut),
+            dropped: entries.slice(0, cut),
+        };
+    };
+    const normalSplit = split(normal, normalCap);
+    const videoSplit = split(video, videoCap);
+
+    return {
+        kept: [...normalSplit.kept, ...videoSplit.kept].sort(byPubTs),
+        dropped: [...normalSplit.dropped, ...videoSplit.dropped].sort(
+            byPubTs,
+        ),
+    };
 }
 
 /** 惰性获取监听存储 (避免模块加载期触达未初始化的 pluginState.ctx) */
@@ -436,7 +505,7 @@ interface DistributedResult {
 }
 
 /** 待分发的一条动态: 解析与归属判定都已就绪, 两种推送共用 */
-interface PreparedItem {
+export interface PreparedItem {
     /** 原始动态条目 */
     raw: BiliDynamic;
     /** 解析结果 */
@@ -538,7 +607,11 @@ async function distribute(
 /**
  * 全量订阅: 把本轮关注流动态推给所有开启的会话
  *
- * 每会话上限 20 条: 只推最新的一批, 更早的直接丢弃 (用户要看的是现在)。
+ * 每会话两条独立配额 (D15): 普通动态至多 20 条, 视频/合集类也至多 20 条,
+ * 两类都按发布时间从新到旧取。合计仍有界, 但合集视频不会被同期大量普通
+ * 动态挤出窗口。超出的条目逐条告警 (含 id 与 kind) 并标记「已达单轮上限」,
+ * 不再静默切片 (D16)。
+ *
  * 会话被禁用 (`enabled === false`) 时不推 —— 这是「启用开关只门控指令」
  * 的唯一例外, 理由见 CONTEXT.md 的「全量动态订阅」。
  */
@@ -558,20 +631,32 @@ async function pushAllSessions(
         return { pushed: 0, droppedByCap: 0, aborted: false };
     }
 
-    const recent = items.slice(-MAX_ALL_PER_SESSION);
-    const droppedByCap = items.length - recent.length;
-    if (droppedByCap > 0) {
+    const { kept, dropped } = selectWithinCap(
+        items,
+        MAX_ALL_PER_SESSION,
+        MAX_ALL_VIDEO_PER_SESSION,
+    );
+    if (dropped.length > 0) {
         healthSnapshot.markFeedLimit();
         pluginState.logger.warn(
-            `全量订阅单轮 ${items.length} 条超过每会话上限 ${MAX_ALL_PER_SESSION}, 仅推最新 ${recent.length} 条`,
+            `全量订阅单轮 ${items.length} 条超过每会话配额 (普通 ${MAX_ALL_PER_SESSION} 条 / 视频与合集 ${MAX_ALL_VIDEO_PER_SESSION} 条), 丢弃 ${dropped.length} 条`,
         );
+        for (const entry of dropped) {
+            pluginState.logger.warn(
+                `全量订阅超出每会话配额丢弃动态 ${entry.raw.id_str} (${entry.parsed.kind})`,
+            );
+        }
     }
 
     let pushed = 0;
     for (const session of sessions) {
-        for (const entry of recent) {
+        for (const entry of kept) {
             if (shouldAbort()) {
-                return { pushed, droppedByCap, aborted: true };
+                return {
+                    pushed,
+                    droppedByCap: dropped.length,
+                    aborted: true,
+                };
             }
             // 同上: 空壳跳过, 其 id 已登记, 不会被当成新动态重推
             if (isShell(entry.parsed)) continue;
@@ -586,7 +671,11 @@ async function pushAllSessions(
             await sleep(DYN_PUSH_INTERVAL_MS);
         }
     }
-    return { pushed, droppedByCap, aborted: false };
+    return {
+        pushed,
+        droppedByCap: dropped.length,
+        aborted: false,
+    };
 }
 
 /** 空壳动态: 无文本、无图片、无载体卡, 推出去只是一条空白消息 */
