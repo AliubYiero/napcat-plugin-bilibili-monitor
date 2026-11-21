@@ -13,7 +13,12 @@ import type {
     LiveRcmdContent,
     RichTextNode,
 } from '../../store/BiliDynamic.type';
-import { formatArea, formatTime, roomUrl } from '../../utils/format';
+import {
+    formatArea,
+    formatTime,
+    resolveAuthorName,
+    roomUrl,
+} from '../../utils/format';
 
 // ==================== 解析结果结构 ====================
 
@@ -201,7 +206,8 @@ export function parseBiliDynamic(item: BiliDynamic): ParsedDyn {
     const dynamicModule = item.modules.module_dynamic;
     const major = dynamicModule?.major ?? null;
     const pubTs = Number(author?.pub_ts ?? 0);
-    const name = author?.name ?? '';
+    // 名字缺失时回退到作者 id (design D20)
+    const name = resolveAuthorName(author);
     const timeText = renderTimeTag(pubTs);
 
     // 转发动态：转发内容 + 分隔线 + 原动态; 原动态已删时只留一行提示
@@ -565,7 +571,8 @@ function parseLiveRcmd(
  */
 function parseOrigCard(orig: BiliDynamic): ParsedDynCard {
     const author = orig.modules.module_author;
-    const name = author?.name ?? '';
+    // 转发子卡是原作者的位, 回退也用原作者自己的 mid, 不借外层作者
+    const name = resolveAuthorName(author);
     const pubTs = Number(author?.pub_ts ?? 0);
     const timeText = renderTimeTag(pubTs);
     const major = orig.modules.module_dynamic?.major ?? null;

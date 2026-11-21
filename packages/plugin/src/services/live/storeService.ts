@@ -107,7 +107,11 @@ class BiliLiveStoreService {
                 liveInfo.live_status === 1 &&
                 this.isStartStreamPushEnabled()
             ) {
-                await this.pushStartStreamToTarget(uid, toInfo);
+                await this.pushStartStreamToTarget(
+                    uid,
+                    toInfo,
+                    liveInfo.uname,
+                );
             }
         } catch (_e) {
             const errorMessage = `主播 ${uid} 添加失败`;
@@ -278,6 +282,7 @@ class BiliLiveStoreService {
     private async pushStartStreamToTarget(
         uid: string,
         toInfo: BiliLiveMonitorToInfo,
+        uname: string,
     ): Promise<void> {
         try {
             const event: ChangeEvent = {
@@ -288,6 +293,7 @@ class BiliLiveStoreService {
             const message = await buildChangeMessage(
                 event,
                 this.roomStore,
+                uname,
             );
             if (message) {
                 await sendReplyByToInfo(

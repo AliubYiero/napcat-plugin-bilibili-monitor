@@ -517,11 +517,58 @@ describe('parseBiliDynamic 兜底与健壮性', () => {
         const r = parseBiliDynamic(
             makeDynamic({
                 type: 'DYNAMIC_TYPE_DRAW',
+                authorMid: '',
                 major: opusMajor({ summary: desc('正文') }),
             }),
         );
         expect(r.headline).toBe(
             '[1970/01/01 08:00:00] 「」 发送了动态',
         );
+    });
+});
+
+describe('parseBiliDynamic 作者名保底', () => {
+    it('作者名为空时头部行回退到作者 id', () => {
+        const r = parseBiliDynamic(
+            makeDynamic({
+                author: '',
+                authorMid: '690608693',
+                pubTs: PUB_TS,
+                major: opusMajor({ summary: desc('正文') }),
+            }),
+        );
+        expect(r.headline).toBe(
+            `${PUB_TIME} 「690608693」 发送了动态`,
+        );
+    });
+
+    it('转发动态的原卡片同样回退到原作者 id', () => {
+        const r = parseBiliDynamic(
+            makeDynamic({
+                type: 'DYNAMIC_TYPE_FORWARD',
+                author: '转发者',
+                desc: desc('转发语'),
+                orig: makeDynamic({
+                    type: 'DYNAMIC_TYPE_DRAW',
+                    author: '',
+                    authorMid: '1550656130',
+                    pubTs: PUB_TS,
+                    major: opusMajor({ summary: desc('原动态正文') }),
+                }),
+            }),
+        );
+        expect(r.origCard?.headline).toContain('「1550656130」');
+    });
+
+    it('作者名存在时不被作者 id 顶掉', () => {
+        const r = parseBiliDynamic(
+            makeDynamic({
+                author: '真名',
+                authorMid: '690608693',
+                pubTs: PUB_TS,
+                major: opusMajor({ summary: desc('正文') }),
+            }),
+        );
+        expect(r.headline).toBe(`${PUB_TIME} 「真名」 发送了动态`);
     });
 });

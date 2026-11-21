@@ -18,6 +18,7 @@ import type {
 import { pluginState } from '../../core/state';
 import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import type { BiliDynamicMonitorToInfo } from '../../store/biliDynMonitorStore';
+import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { BiliLiveMonitorStore } from '../../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../../store/biliLiveRoomStore';
 import {
@@ -344,5 +345,7 @@ async function buildLiveCardForDyn(
     return buildChangeMessage(
         { uid, type: 'start_stream', newValue: 'streaming' },
         BiliLiveRoomStore.getInstance(),
+        // 兜底名取动态监听记录里的 UP 名
+        BiliDynMonitorStore.getInstance().getByUid(uid)?.uname,
     );
 }
