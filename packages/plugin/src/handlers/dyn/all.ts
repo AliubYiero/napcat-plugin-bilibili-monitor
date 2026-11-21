@@ -76,7 +76,7 @@ export const dynAllOnHandler = async (
         event,
         [
             '已开启本会话的全量动态订阅',
-            `将推送 B 站账号关注列表的全部新动态 (每轮最多 20 条)`,
+            `将推送 B 站账号关注列表的全部新动态 (普通动态与视频/合集各至多 20 条)`,
             `已单独监听的主播 (${following} 个) 在本会话不再重复推送, 记录保留`,
             '发送 #bili dyn all off 关闭',
         ].join('\n'),
