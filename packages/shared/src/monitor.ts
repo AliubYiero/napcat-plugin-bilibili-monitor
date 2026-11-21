@@ -185,7 +185,12 @@ export interface FeedHealthView {
     lastUpdateNum: number | null;
     /** 上次实际推送条数 */
     lastPushed: number | null;
-    /** 上次因单轮上限 (翻页上限 / 每会话上限) 丢弃的条数 */
+    /**
+     * 上次已取到但因每会话配额未推送的条数 (可精确计数)
+     *
+     * 取流被页数上限截断的条数不在此列 —— 那个量未知, 只由
+     * `lastLimitReached` 的「已达单轮上限」标记表达。
+     */
     lastDropped: number | null;
     /** 上次是否触到单轮上限 (状态页要显式记「已达单轮上限」) */
     lastLimitReached: boolean;

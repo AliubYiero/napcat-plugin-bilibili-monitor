@@ -180,7 +180,7 @@ describe('关注流健康视图', () => {
         expect(dropped.tone).toBe('warn');
         expect(dropped.detail).toContain('丢弃 100 条');
 
-        // 每会话条数上限只置标记, 不产生丢弃计数, 也必须算截断
+        // 取流被页数上限截断只置标记, 不产生丢弃计数, 也必须算截断
         expect(
             describeFeed(
                 feed({
