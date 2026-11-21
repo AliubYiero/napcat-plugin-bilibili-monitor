@@ -68,7 +68,12 @@ function prepared(
         raw,
         parsed: parseBiliDynamic(raw),
         uid: '690608693',
-        ownership: { owned: false, kind: null, listId: null },
+        ownership: {
+            owned: false,
+            kind: null,
+            listId: null,
+            mid: null,
+        },
     };
 }
 

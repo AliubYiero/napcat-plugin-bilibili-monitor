@@ -2,24 +2,21 @@
  * 关注流轮询 (动态监听 V2)
  *
  * 一轮的固定形态:
- * 1. `feed/all/update` 探测关注列表的更新数量 (只用于状态页展示)
- * 2. `feed/all` 取列表, 页内按 id 去重后与「已推 id 集合」比对, 不在集合中的即新动态
- * 3. 之后仅当上一页仍有未登记的 id 才继续翻页 (单轮最多 5 页), 新动态可能跨页
- * 4. 取流结束立即把本轮新 id 全部登记进集合 (与推送解耦)
- * 5. 分发 (集合原本为空时只登记不推送):
+ * 1. `feed/all` 取首页: 响应里的 `update_num` 只采集给状态页 (不参与判新),
+ *    页内按 id 去重后与「已推 id 集合」比对, 不在集合中的即新动态
+ * 2. 之后仅当上一页仍有未登记的 id 才继续翻页 (单轮最多 5 页), 新动态可能跨页
+ * 3. 取流结束立即把本轮新 id 全部登记进集合 (与推送解耦)
+ * 4. 分发 (集合原本为空时只登记不推送):
  *    - 逐主播推送: 只推「监听列表里且不在全量订阅会话」的目标
  *    - 全量订阅: 把本轮的关注流动态推给所有开启的会话 (普通与视频/合集
  *      各 20 条独立配额, 超出逐条告警)
- * 6. 推进基线; 不推进时把本轮刚登记的那批 id 回滚掉
+ * 5. 推进基线; 不推进时把本轮刚登记的那批 id 回滚掉
  *
  * 与逐主播模式的区别: 一条请求覆盖全部主播, 因此可以把检测频率提得很高。
  * 代价是筛选发生在本地 —— 关注列表里任何人的新动态都会先被拉下来。
  */
 
-import {
-    api_checkFeedUpdate,
-    api_getFeedAll,
-} from '../../api/getFeedAll';
+import { api_getFeedAll } from '../../api/getFeedAll';
 import { pluginState } from '../../core/state';
 import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import { BiliCookieStore } from '../../store/biliCookieStore';
@@ -254,23 +251,18 @@ export async function runFollowFeedRound(
     // 读到基线即视为就绪, 否则状态页会一直显示「对账中」
     healthSnapshot.setFeedBaselineReady(true);
 
+    // 本轮已登记的 id 与「基线是否已推进」: 分发抛错时用来撤销登记
+    let registeredIds: string[] = [];
+    let baselineAdvanced = false;
+
     try {
         healthSnapshot.beginFeedCheck();
-        const probe = await api_checkFeedUpdate(baseline);
-        if (probe.code !== 0) {
-            handleApiError(
-                probe.code,
-                probe.message,
-                '探测关注流更新',
-            );
-            return;
-        }
-        // 更新数只用于状态页展示, 不再作为「有没有新动态」的闸门:
-        // 上游实测返回 "0" 的同时仍带着新条目, 按它早退会漏掉整轮
-        const updateNum = toUpdateCount(probe.data?.update_num);
-        healthSnapshot.setFeedUpdateNum(updateNum);
-
         const fetched = await fetchNewItems(baseline, shouldAbort);
+        registeredIds = fetched.registeredIds;
+        // 更新数只用于状态页展示, 不再作为「有没有新动态」的闸门:
+        // 上游实测返回 "0" 的同时仍带着新条目, 按它早退会漏掉整轮。
+        // 它随首页响应顺带返回, 不必再单独探测。
+        healthSnapshot.setFeedUpdateNum(fetched.updateNum);
 
         // 取到就登记, 与推送解耦: 之后无论推送成功与否都不再重推同一条。
         // 集合原本为空意味着这是一次冷启动 (首次开启 / 升级 / 模式切回),
@@ -297,7 +289,11 @@ export async function runFollowFeedRound(
         });
 
         if (outcome.advance) {
-            saveBaseline(fetched.nextBaseline ?? baseline, updateNum);
+            saveBaseline(
+                fetched.nextBaseline ?? baseline,
+                fetched.updateNum,
+            );
+            baselineAdvanced = true;
         } else {
             // 中断回滚: 本轮不推进基线时, 刚登记的 id 必须撤销,
             // 否则下一轮它们会被当成已推而永久跳过。更早轮次的登记不动。
@@ -337,6 +333,15 @@ export async function runFollowFeedRound(
             );
         }
     } catch (error) {
+        // 分发抛出异常时走不到上面的 outcome 分支: 基线没推进, 但本轮 id
+        // 已登记。这里必须补一次回滚, 否则下一轮同样的条目会被当成已推而
+        // 永久丢失 (ADR 0019: 整轮中断必须回滚)。
+        if (!baselineAdvanced && registeredIds.length > 0) {
+            rollbackRegistered(registeredIds);
+            pluginState.logger.debug(
+                '关注流本轮抛错, 已撤销登记, 下轮重来',
+            );
+        }
         healthSnapshot.setFeedError(error);
         pluginState.logger.error('关注流轮询出错:', error);
     }
@@ -397,6 +402,8 @@ interface FetchedItems {
     nextBaseline: string | null;
     /** 已取满页数且最后一页仍有未登记 id (剩余量未知) */
     truncatedByPageLimit: boolean;
+    /** 首页响应里的 update_num (只供状态页; 无首页响应时为 0) */
+    updateNum: number;
     /** 取流中途失败 (错误已写入健康快照) */
     failed: boolean;
     /** 被调用方中断 */
@@ -407,6 +414,7 @@ interface FetchedItems {
  * 取回本轮的新动态 (必要时翻页)
  *
  * 新颖性判据是「id 不在已推集合里」, 与上游的更新数字段无关。
+ * 更新数只在首页响应里采集一次 (只写健康快照), 不再额外请求探测接口。
  * 翻页停止条件同样是 id 判据: 首页必取, 之后仅当上一页里仍存在未登记的 id
  * 才继续 (最多 `MAX_PAGES` 页)。这样确实没有新动态的轮次只产生一次请求。
  *
@@ -424,6 +432,7 @@ async function fetchNewItems(
     let offset: string | undefined;
     let hasMore = true;
     let pages = 0;
+    let updateNum = 0;
     let lastPageHadFresh = false;
     let failed = false;
     let aborted = false;
@@ -444,6 +453,10 @@ async function fetchNewItems(
             break;
         }
         pages += 1;
+        // 只认首页: 翻页响应的 update_num 与「本轮更新量」无关
+        if (pages === 1) {
+            updateNum = toUpdateCount(resp.data?.update_num);
+        }
         nextBaseline ??= resp.data?.update_baseline ?? null;
 
         const pageItems = resp.data?.items ?? [];
@@ -478,6 +491,7 @@ async function fetchNewItems(
                     Number(b.modules.module_author?.pub_ts ?? 0),
             ),
         registeredIds: items.map((item) => item.id_str),
+        updateNum,
         nextBaseline,
         truncatedByPageLimit,
         failed,
@@ -512,7 +526,7 @@ export interface PreparedItem {
     parsed: ParsedDyn;
     /** 动态作者 id (UGC_SEASON 是稿件 aid, 归属判定内部会换出真实 mid) */
     uid: string;
-    /** 归属判定结论 (预筛后只剩未命中的条目) */
+    /** 归属判定结论 (命中的条目仍保留: 是否让位由目标会话逐条裁) */
     ownership: OwnershipResult;
 }
 
@@ -520,8 +534,9 @@ export interface PreparedItem {
  * 分发前的按条预筛
  *
  * 归属判定必须**每条动态只做一次**: 放进逐目标循环里会让多会话重复判定
- * 同一稿件, 让位计数也会按会话虚高。这里先过一遍, 逐主播与全量订阅两种
- * 推送共用同一份结论; 命中的条目整条丢弃 (日志与计数在判定里记过)。
+ * 同一稿件。这里先过一遍, 逐主播与全量订阅两种推送共用同一份结论;
+ * 命中的条目**不在这里丢弃** —— 是否让位取决于目标会话有没有监听命中
+ * 列表, 由推送层逐目标裁决 (日志在判定处, 计数在跳过处)。
  */
 async function prepareItems(
     items: BiliDynamic[],
@@ -533,7 +548,6 @@ async function prepareItems(
         const parsed = parseBiliDynamic(item);
         const uid = String(item.modules.module_author?.mid ?? '');
         const ownership = await resolveDynOwnership(parsed, uid);
-        if (ownership.owned) continue;
         prepared.push({ raw: item, parsed, uid, ownership });
     }
     return { items: prepared, aborted: false };
@@ -549,8 +563,8 @@ async function distribute(
     items: BiliDynamic[],
     shouldAbort: () => boolean,
 ): Promise<DistributedResult> {
-    // 归属优先 (D18b): 命中受监听列表的视频动态在这里整条剔除,
-    // 后面的逐主播与全量推送都看不到它
+    // 归属优先 (D18b): 结论在这里算一次, 逐主播与全量推送共用;
+    // 命中的条目照常交给推送层, 由它按目标会话决定是否让位
     const prepared = await prepareItems(items, shouldAbort);
     if (prepared.aborted) {
         return { pushed: 0, droppedByCap: 0, aborted: true };
@@ -585,15 +599,19 @@ async function distribute(
         // 空壳动态照旧不推 (推出去只是一条空白消息)。注意它的 id 在取流后
         // 就已经登记过了, 所以下一轮不会因为"没推成"而重新冒出来
         if (isShell(entry.parsed)) continue;
-        await pushDynToTargets(
+        // 返回值是实际送达的目标数: 全部让位或全部去重跳过时为 0,
+        // 这一条就不算「本轮推了一条」
+        const sent = await pushDynToTargets(
             entry.parsed,
             entry.uid,
             targets,
             entry.raw,
             { ownership: entry.ownership },
         );
-        pushed += 1;
-        await sleep(DYN_PUSH_INTERVAL_MS);
+        if (sent > 0) {
+            pushed += 1;
+            await sleep(DYN_PUSH_INTERVAL_MS);
+        }
     }
 
     const all = await pushAllSessions(prepared.items, shouldAbort);
@@ -660,15 +678,17 @@ async function pushAllSessions(
             }
             // 同上: 空壳跳过, 其 id 已登记, 不会被当成新动态重推
             if (isShell(entry.parsed)) continue;
-            await pushDynToTargets(
+            const sent = await pushDynToTargets(
                 entry.parsed,
                 entry.uid,
                 [session],
                 entry.raw,
                 { ownership: entry.ownership },
             );
-            pushed += 1;
-            await sleep(DYN_PUSH_INTERVAL_MS);
+            if (sent > 0) {
+                pushed += 1;
+                await sleep(DYN_PUSH_INTERVAL_MS);
+            }
         }
     }
     return {

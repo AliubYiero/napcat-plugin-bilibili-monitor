@@ -2,8 +2,8 @@
  * 单条稿件的视频信息 (view 接口)
  *
  * 一次请求同时拿到两样东西 (design D18d):
- * - 作者: mid / 名字 / 头像, 视频动态缺 UP 名时用它兜底
- * - 所属合集: `ugc_season.id` 与标题, 归属判定靠它一次性完成
+ * - 作者 mid: 归属判定与合集侧核对都用它
+ * - 所属合集 id: 归属判定靠它一次性完成
  *
  * 该端点**匿名可读** (无 Cookie 也返回 code 0), 但仍走 authRequest:
  * 登录态下返回更完整, 且与本模块其它接口共用同一套头与超时。
@@ -14,6 +14,7 @@
  * 本模块只做请求与字段归一, 不含业务判断。
  */
 
+import { toStringValue } from '../utils/normalizeValue';
 import authRequest from './authRequest';
 
 const VIDEO_VIEW_URL =
@@ -24,12 +25,8 @@ export interface VideoInfo {
     bvid: string;
     /** 作者的 mid; 上游缺失时为空串 */
     ownerMid: string;
-    ownerName: string;
-    ownerFace: string;
     /** 所属合集 id; 不属于任何合集时为 null */
     seasonId: string | null;
-    /** 所属合集标题; 不属于任何合集时为 null */
-    seasonTitle: string | null;
 }
 
 export interface VideoInfoResponse {
@@ -48,23 +45,11 @@ interface VideoViewRawResponse {
         season_id?: number | string;
         owner?: {
             mid?: number | string;
-            name?: string;
-            face?: string;
         };
         ugc_season?: {
             id?: number | string;
-            title?: string;
         };
     };
-}
-
-/** 字符串字段兜底 (上游常把 id 写成数字) */
-function toStringValue(value: unknown): string {
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(value);
-    }
-    return '';
 }
 
 /** 可缺失的字符串字段: 缺失或非法一律归 null */
@@ -106,12 +91,7 @@ export async function api_getVideoInfo(
         data: {
             bvid: toStringValue(data.bvid) || bvid,
             ownerMid: toStringValue(data.owner?.mid),
-            ownerName: toStringValue(data.owner?.name),
-            ownerFace: toStringValue(data.owner?.face),
             seasonId,
-            seasonTitle: seasonId
-                ? toStringOrNull(data.ugc_season?.title)
-                : null,
         },
     };
 }

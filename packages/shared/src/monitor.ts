@@ -193,10 +193,14 @@ export interface FeedHealthView {
      */
     lastDropped: number | null;
     /**
-     * 上次因合集归属让位 (稿件已由受监听的合集/系列负责, 动态侧整体
-     * 静默) 的条数; `null` 表示还没跑过一轮
+     * 上次因合集归属让位 (稿件已由受监听的合集/系列负责, 该会话不从
+     * 动态侧收到) 的目标数; 同一动态对多个会话让位会累加多次,
+     * `null` 表示还没跑过一轮
+     *
+     * 该计数属于关注流维度: 逐主播轮次命中归属时也会累加, 但不在状态页
+     * 展示; 下一轮关注流检测开始时清零。
      */
-    lastDedupSkipped: number | null;
+    lastOwnershipSkipped: number | null;
     /** 上次是否触到单轮上限 (状态页要显式记「已达单轮上限」) */
     lastLimitReached: boolean;
     /** 基线是否已建立 */

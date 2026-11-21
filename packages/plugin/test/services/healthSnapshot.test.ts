@@ -115,21 +115,23 @@ describe('HealthSnapshot 渲染探测', () => {
 });
 
 describe('HealthSnapshot 关注流让位计数', () => {
-    it('开始一轮时清零, 累加后按条计数', () => {
+    it('开始一轮时清零, 累加后按目标计数', () => {
         const snapshot = new HealthSnapshot();
         // 没跑过一轮时是 null, 与「跑了但为 0」区分
-        expect(snapshot.getFeedHealth().lastDedupSkipped).toBeNull();
+        expect(
+            snapshot.getFeedHealth().lastOwnershipSkipped,
+        ).toBeNull();
 
         snapshot.beginFeedCheck();
-        expect(snapshot.getFeedHealth().lastDedupSkipped).toBe(0);
+        expect(snapshot.getFeedHealth().lastOwnershipSkipped).toBe(0);
 
-        snapshot.addFeedDedupSkip(2);
-        snapshot.addFeedDedupSkip(1);
-        expect(snapshot.getFeedHealth().lastDedupSkipped).toBe(3);
+        snapshot.addFeedOwnershipSkipped(2);
+        snapshot.addFeedOwnershipSkipped(1);
+        expect(snapshot.getFeedHealth().lastOwnershipSkipped).toBe(3);
 
         // 下一轮重新计数, 不累计
         snapshot.beginFeedCheck();
-        expect(snapshot.getFeedHealth().lastDedupSkipped).toBe(0);
+        expect(snapshot.getFeedHealth().lastOwnershipSkipped).toBe(0);
     });
 });
 

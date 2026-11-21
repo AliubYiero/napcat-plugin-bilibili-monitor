@@ -127,7 +127,7 @@ const feed = (
     lastUpdateNum: null,
     lastPushed: null,
     lastDropped: null,
-    lastDedupSkipped: null,
+    lastOwnershipSkipped: null,
     lastLimitReached: false,
     baselineReady: false,
     lastReconcileAt: null,
@@ -204,7 +204,7 @@ describe('关注流健康视图', () => {
                 lastPushed: 20,
                 lastDropped: 5,
                 lastLimitReached: true,
-                lastDedupSkipped: 4,
+                lastOwnershipSkipped: 4,
             }),
             now,
         );
@@ -220,7 +220,7 @@ describe('关注流健康视图', () => {
                 lastCheckAt: now,
                 lastUpdateNum: 5,
                 lastPushed: 3,
-                lastDedupSkipped: 2,
+                lastOwnershipSkipped: 2,
             }),
             now,
         );
@@ -234,7 +234,7 @@ describe('关注流健康视图', () => {
             feed({
                 baselineReady: true,
                 lastCheckAt: now,
-                lastDedupSkipped: 0,
+                lastOwnershipSkipped: 0,
             }),
             now,
         );
