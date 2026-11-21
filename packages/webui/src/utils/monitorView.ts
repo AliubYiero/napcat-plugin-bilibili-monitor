@@ -199,6 +199,8 @@ export function describeFeed(
     }
     const dropped = feed.lastDropped ?? 0;
     const pushed = feed.lastPushed ?? 0;
+    // 归属让位是「按设计静默」, 不是截断, 只作为可观测计数展示
+    const dedupSkipped = feed.lastDedupSkipped ?? 0;
     // 触到上限有两种, 别混成一句: 翻页上限会真的丢动态 (丢弃计数 > 0),
     // 每会话条数上限只是截断该会话的推送量 (不丢关注流)
     const truncated = dropped > 0 || feed.lastLimitReached;
@@ -210,6 +212,9 @@ export function describeFeed(
                 : `${summary}, 已触及会话推送上限并截断`
             : `${summary} · 检测于 ${formatRelative(feed.lastCheckAt, now)}`,
     ];
+    if (dedupSkipped > 0) {
+        parts.push(`因合集归属让位 ${dedupSkipped} 条`);
+    }
     if (feed.lastReconcileAt !== null) {
         parts.push(
             `上次对账 ${formatRelative(feed.lastReconcileAt, now)}`,

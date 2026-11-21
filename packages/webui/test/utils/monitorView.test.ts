@@ -127,6 +127,7 @@ const feed = (
     lastUpdateNum: null,
     lastPushed: null,
     lastDropped: null,
+    lastDedupSkipped: null,
     lastLimitReached: false,
     baselineReady: false,
     lastReconcileAt: null,
@@ -193,6 +194,34 @@ describe('关注流健康视图', () => {
                 now,
             ).label,
         ).toBe('正常（已截断）');
+    });
+
+    it('归属让位条数单独展示, 不算截断', () => {
+        const badge = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastUpdateNum: 5,
+                lastPushed: 3,
+                lastDedupSkipped: 2,
+            }),
+            now,
+        );
+        expect(badge.label).toBe('正常');
+        expect(badge.tone).toBe('ok');
+        expect(badge.detail).toContain('因合集归属让位 2 条');
+    });
+
+    it('没有让位时不出现让位文案', () => {
+        const badge = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastDedupSkipped: 0,
+            }),
+            now,
+        );
+        expect(badge.detail).not.toContain('让位');
     });
 });
 

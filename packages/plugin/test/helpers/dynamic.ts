@@ -42,6 +42,8 @@ export interface DynOverrides {
     type?: string;
     /** 作者名 (module_author.name) */
     author?: string;
+    /** 作者 id (module_author.mid); UGC_SEASON 动态里实际是稿件 aid */
+    mid?: number;
     /** 发布时间戳, 秒 (module_author.pub_ts) */
     pubTs?: number;
     /** 正文 (module_dynamic.desc) */
@@ -88,6 +90,7 @@ export function makeDynamic(o: DynOverrides = {}): BiliDynamic {
             module_author: {
                 ...NOISE_AUTHOR,
                 name: o.author ?? '',
+                mid: o.mid ?? NOISE_AUTHOR.mid,
                 pub_ts: String(o.pubTs ?? 0),
                 pub_action: o.pubAction ?? '',
             },

@@ -23,12 +23,17 @@ import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { sleep } from '../../utils/sleep';
+import type { OwnershipResult } from '../collection/ownershipService';
 import { healthSnapshot } from '../health/healthSnapshot';
 import { sessionConfigService } from '../sessionConfigService';
 import { getBiliAccountUid } from './followService';
 import { type ParsedDyn, parseBiliDynamic } from './parserService';
 import { DYN_PUSH_INTERVAL_MS } from './pushPacing';
-import { buildDynMessage, pushDynToTargets } from './pushService';
+import {
+    buildDynMessage,
+    pushDynToTargets,
+    resolveDynOwnership,
+} from './pushService';
 import {
     addDynCachedIds,
     getDynCachedIds,
@@ -328,6 +333,41 @@ interface DistributedResult {
     aborted: boolean;
 }
 
+/** 待分发的一条动态: 解析与归属判定都已就绪, 两种推送共用 */
+interface PreparedItem {
+    /** 原始动态条目 */
+    raw: BiliDynamic;
+    /** 解析结果 */
+    parsed: ParsedDyn;
+    /** 动态作者 id (UGC_SEASON 是稿件 aid, 归属判定内部会换出真实 mid) */
+    uid: string;
+    /** 归属判定结论 (预筛后只剩未命中的条目) */
+    ownership: OwnershipResult;
+}
+
+/**
+ * 分发前的按条预筛
+ *
+ * 归属判定必须**每条动态只做一次**: 放进逐目标循环里会让多会话重复判定
+ * 同一稿件, 让位计数也会按会话虚高。这里先过一遍, 逐主播与全量订阅两种
+ * 推送共用同一份结论; 命中的条目整条丢弃 (日志与计数在判定里记过)。
+ */
+async function prepareItems(
+    items: BiliDynamic[],
+    shouldAbort: () => boolean,
+): Promise<{ items: PreparedItem[]; aborted: boolean }> {
+    const prepared: PreparedItem[] = [];
+    for (const item of items) {
+        if (shouldAbort()) return { items: prepared, aborted: true };
+        const parsed = parseBiliDynamic(item);
+        const uid = String(item.modules.module_author?.mid ?? '');
+        const ownership = await resolveDynOwnership(parsed, uid);
+        if (ownership.owned) continue;
+        prepared.push({ raw: item, parsed, uid, ownership });
+    }
+    return { items: prepared, aborted: false };
+}
+
 /**
  * 分发本轮新动态
  *
@@ -338,21 +378,25 @@ async function distribute(
     items: BiliDynamic[],
     shouldAbort: () => boolean,
 ): Promise<DistributedResult> {
+    // 归属优先 (D18b): 命中受监听列表的视频动态在这里整条剔除,
+    // 后面的逐主播与全量推送都看不到它
+    const prepared = await prepareItems(items, shouldAbort);
+    if (prepared.aborted) return { pushed: 0, aborted: true };
+
     const monitors = dynStore().get();
     const monitorByUid = new Map(monitors.map((m) => [m.uid, m]));
     let pushed = 0;
 
-    for (const item of items) {
+    for (const entry of prepared.items) {
         if (shouldAbort()) return { pushed, aborted: true };
-        const uid = String(item.modules.module_author?.mid ?? '');
-        if (!uid) continue;
-        const monitor = monitorByUid.get(uid);
+        if (!entry.uid) continue;
+        const monitor = monitorByUid.get(entry.uid);
         if (!monitor) continue;
 
         // 增量缓存: 只记监听池的 id, 同时在本地再挡一次重复 (基线抖动时的保险)
-        const known = getDynCachedIds(uid);
-        addDynCachedIds(uid, [item.id_str]);
-        if (known.includes(item.id_str)) continue;
+        const known = getDynCachedIds(entry.uid);
+        addDynCachedIds(entry.uid, [entry.raw.id_str]);
+        if (known.includes(entry.raw.id_str)) continue;
 
         const targets = monitor.to.filter(
             (toInfo) =>
@@ -363,14 +407,19 @@ async function distribute(
         );
         if (targets.length === 0) continue;
 
-        const parsed = parseBiliDynamic(item);
-        if (isShell(parsed)) continue;
-        await pushDynToTargets(parsed, uid, targets, item);
+        if (isShell(entry.parsed)) continue;
+        await pushDynToTargets(
+            entry.parsed,
+            entry.uid,
+            targets,
+            entry.raw,
+            { ownership: entry.ownership },
+        );
         pushed += 1;
         await sleep(DYN_PUSH_INTERVAL_MS);
     }
 
-    const all = await pushAllSessions(items, shouldAbort);
+    const all = await pushAllSessions(prepared.items, shouldAbort);
     return { pushed: pushed + all.pushed, aborted: all.aborted };
 }
 
@@ -382,7 +431,7 @@ async function distribute(
  * 的唯一例外, 理由见 CONTEXT.md 的「全量动态订阅」。
  */
 async function pushAllSessions(
-    items: BiliDynamic[],
+    items: PreparedItem[],
     shouldAbort: () => boolean,
 ): Promise<DistributedResult> {
     const sessions = sessionConfigService
@@ -406,12 +455,16 @@ async function pushAllSessions(
 
     let pushed = 0;
     for (const session of sessions) {
-        for (const item of recent) {
+        for (const entry of recent) {
             if (shouldAbort()) return { pushed, aborted: true };
-            const parsed = parseBiliDynamic(item);
-            if (isShell(parsed)) continue;
-            const uid = String(item.modules.module_author?.mid ?? '');
-            await pushDynToTargets(parsed, uid, [session], item);
+            if (isShell(entry.parsed)) continue;
+            await pushDynToTargets(
+                entry.parsed,
+                entry.uid,
+                [session],
+                entry.raw,
+                { ownership: entry.ownership },
+            );
             pushed += 1;
             await sleep(DYN_PUSH_INTERVAL_MS);
         }

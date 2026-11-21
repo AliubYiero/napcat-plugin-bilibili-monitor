@@ -9,6 +9,8 @@
  *   「原动态文本 + 其配图」
  * - LIVE_RCMD: 逐目标判断，已在 live store 监听该主播的目标跳过
  *   (由直播推送负责)，否则复用 buildChangeMessage 开播卡片
+ * - 视频/合集类动态: 推送前先做归属判定 (D18b), 稿件落在受监听的
+ *   合集/系列里时整条让位给合集侧, 一个目标都不推
  */
 
 import type {
@@ -25,6 +27,12 @@ import {
     createTextMessage,
     sendReplyByToInfo,
 } from '../../utils/messageSend';
+import {
+    isVideoInMonitoredList,
+    OWNERSHIP_MISS,
+    type OwnershipResult,
+} from '../collection/ownershipService';
+import { healthSnapshot } from '../health/healthSnapshot';
 import { buildChangeMessage } from '../live/pushCardService';
 import { extractBvid, rememberVideoPushed } from '../videoDedupe';
 import { buildDynCardModel, type DynCardModel } from './dynCardModel';
@@ -241,6 +249,53 @@ export async function buildDynDelivery(
 }
 
 /**
+ * 视频/合集类动态的归属判定 (D18b / D18g)
+ *
+ * 命中受监听的合集/系列时动态侧整体静默: 记 debug、记一条含 bvid 与
+ * 命中列表的告警、累加「因合集归属让位」计数, 由调用方跳过该条动态。
+ *
+ * 非视频类、取不到 bvid 的动态一律按未命中返回 (零成本, 不发请求)。
+ *
+ * UGC_SEASON 的 `module_author.mid` 是稿件 aid 而不是 UP 的 mid,
+ * 故把它标为不可信, 由判定服务用 view 接口换出 `owner.mid`。
+ */
+export async function resolveDynOwnership(
+    dyn: ParsedDyn,
+    hostUid: string,
+): Promise<OwnershipResult> {
+    if (dyn.kind !== 'video' && dyn.kind !== 'ugc_season') {
+        return OWNERSHIP_MISS;
+    }
+    const bvid = extractBvid(dyn.jumpUrl);
+    if (!bvid) return OWNERSHIP_MISS;
+
+    const result = await isVideoInMonitoredList(hostUid, bvid, {
+        authorMidTrusted: dyn.kind === 'video',
+    });
+    if (!result.owned) return result;
+
+    pluginState.logger.debug(
+        `动态 ${dyn.id} (bvid=${bvid}) 落在受监听列表 ${result.kind}:${result.listId}, 动态侧让位, 交给合集侧推送`,
+    );
+    pluginState.logger.warn(
+        `(；′⌒\`) 视频归属让位: bvid=${bvid}, 命中列表 ${result.kind}:${result.listId}, 本条动态不由动态侧推送`,
+    );
+    healthSnapshot.addFeedDedupSkip(1);
+    return result;
+}
+
+/** pushDynToTargets 的可选项 */
+export interface PushDynOptions {
+    /**
+     * 已经算好的归属判定 (分发前的按条预筛产物)
+     *
+     * 传入后不再重复判定: 同一稿件推给多个会话时, 让位计数与告警
+     * 只应在按条预筛时记一次。
+     */
+    ownership?: OwnershipResult;
+}
+
+/**
  * 将一条解析后的动态推送到目标列表
  * LIVE_RCMD 逐目标判断是否复用直播开播卡片
  * 非 LIVE_RCMD 的卡片每轮只渲染一次, 所有目标复用同一份消息段
@@ -250,8 +305,16 @@ export async function pushDynToTargets(
     hostUid: string,
     targets: BiliDynamicMonitorToInfo[],
     item: BiliDynamic | null = null,
+    options: PushDynOptions = {},
 ): Promise<void> {
     if (targets.length === 0) return;
+
+    // 归属优先 (D18b): 落在受监听列表里的稿件整条让位给合集侧。
+    // 判定在逐目标循环之外, 每条动态只做一次。
+    const ownership =
+        options.ownership ??
+        (await resolveDynOwnership(dyn, hostUid));
+    if (ownership.owned) return;
 
     // 卡片只渲染一次, 所有目标复用; LIVE_RCMD 用到时才渲染 (多数情况走直播卡)
     let delivered: OB11PostSendMsg['message'][] | null =

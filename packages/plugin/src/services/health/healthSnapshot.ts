@@ -56,6 +56,7 @@ function emptyFeedHealth(): FeedHealthView {
         lastUpdateNum: null,
         lastPushed: null,
         lastDropped: null,
+        lastDedupSkipped: null,
         lastLimitReached: false,
         baselineReady: false,
         lastReconcileAt: null,
@@ -95,13 +96,14 @@ export class HealthSnapshot {
     /**
      * 开始一轮关注流检测
      *
-     * 顺带把「本轮推送 / 丢弃」清零, 两者都是单轮计数而非累计值。
+     * 顺带把「本轮推送 / 丢弃 / 让位」清零, 三者都是单轮计数而非累计值。
      */
     beginFeedCheck(): void {
         this.feed.lastCheckAt = Date.now();
         this.feed.lastPushed = 0;
         this.feed.lastDropped = 0;
         this.feed.lastLimitReached = false;
+        this.resetFeedDedupSkip();
     }
 
     /** 探测到的更新数量 (`feed/all/update` 的返回值) */
@@ -114,6 +116,17 @@ export class HealthSnapshot {
         this.feed.lastPushed = (this.feed.lastPushed ?? 0) + pushed;
         this.feed.lastDropped =
             (this.feed.lastDropped ?? 0) + dropped;
+    }
+
+    /** 清零本轮「因合集归属让位」计数 (每次开始检测轮时调用) */
+    resetFeedDedupSkip(): void {
+        this.feed.lastDedupSkipped = 0;
+    }
+
+    /** 累加本轮因合集归属让位而没从动态侧推送的条数 (D18g) */
+    addFeedDedupSkip(count: number): void {
+        this.feed.lastDedupSkipped =
+            (this.feed.lastDedupSkipped ?? 0) + count;
     }
 
     /** 本轮触到了单轮上限 (翻页上限 / 每会话上限), 状态页要显式说明 */
