@@ -104,3 +104,35 @@ export function setDynFeedBaseline(feed: BiliFeedBaseline): void {
 export function clearDynFeedBaseline(): void {
     runtimeStore().clearFeedBaseline();
 }
+
+/**
+ * 关注流的已推动态 id 集合 (返回副本)
+ *
+ * 「哪些算新动态」的唯一判据: 不在集合中的即新动态。
+ * 借运行时数据的保留键承载, 不新增数据文件。
+ */
+export function getDynFeedPushedIds(): string[] {
+    return runtimeStore().getFeedPushedIds();
+}
+
+/**
+ * 批量登记关注流的已推动态 id (去重 + FIFO 上限 500, 立即落盘)
+ * @returns 是否有新增
+ */
+export function addDynFeedPushedIds(ids: string[]): boolean {
+    return runtimeStore().addFeedPushedIds(ids);
+}
+
+/**
+ * 按 id 撤销登记 (本轮未推进基线时的回滚)
+ *
+ * 只传本轮刚登记的那批, 更早轮次的登记一律不动。
+ */
+export function removeDynFeedPushedIds(ids: string[]): void {
+    runtimeStore().removeFeedPushedIds(ids);
+}
+
+/** 清空已推 id 集合 (保留关注流基线; 模式对账与模式切换时调用) */
+export function clearDynFeedPushedIds(): void {
+    runtimeStore().clearFeedPushedIds();
+}

@@ -116,7 +116,7 @@ export class HealthSnapshot {
             (this.feed.lastDropped ?? 0) + dropped;
     }
 
-    /** 本轮触到了单轮上限 (翻页上限 / 每会话上限), 状态页要显式说明 */
+    /** 本轮取流触到页数上限 (每会话配额截断另计为丢弃数), 状态页要显式说明 */
     markFeedLimit(): void {
         this.feed.lastLimitReached = true;
     }

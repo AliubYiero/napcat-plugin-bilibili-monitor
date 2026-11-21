@@ -28,7 +28,12 @@ export interface BiliFeedBaseline {
 
 /** 单个 uid 的动态运行时快照 */
 export interface BiliDynRuntimeInfo {
-    /** 已缓存的动态 id_str (FIFO, 上限 100) */
+    /**
+     * 已缓存的动态 id_str
+     *
+     * 普通 uid 记录是逐主播增量 (FIFO 上限 100); 保留键 `_feed` 下复用
+     * 同一字段承载关注流的已推 id 集合 (FIFO 上限 500, 见 DYN_FEED_ID_MAX)。
+     */
     cachedIds: string[];
     /** 仅保留键 (`_feed`) 使用: 关注流基线, 普通 uid 记录不带此字段 */
     feed?: BiliFeedBaseline;
@@ -40,8 +45,16 @@ export interface BiliDynRuntimeInfo {
  */
 export const DYN_FEED_RESERVED_KEY = '_feed';
 
-/** 动态缓存 id 上限 */
+/** 动态缓存 id 上限 (逐主播模式: 每个 uid 各自的增量) */
 const DYN_CACHE_MAX = 100;
+
+/**
+ * 关注流已推 id 集合上限 (环形, 先进先出)
+ *
+ * 与普通 uid 的 100 条分离: 关注流的吞吐量是逐主播的若干倍, 100 条在
+ * 一次大更新后就会被 FIFO 顶掉, 被顶掉的旧 id 随即被误判成新动态重推。
+ */
+const DYN_FEED_ID_MAX = 500;
 
 export function isDynFeedReservedKey(key: string): boolean {
     return key === DYN_FEED_RESERVED_KEY;
@@ -122,15 +135,103 @@ export class BiliDynRuntimeStore extends BaseRecordStore<BiliDynRuntimeInfo> {
         return cleared;
     }
 
+    /**
+     * 读取关注流的已推动态 id 集合 (返回副本)
+     *
+     * 借保留键的 `cachedIds` 承载: 不新开字段也不新开数据文件,
+     * 且 `clearAllCachedIds` 本来就会跳过保留键 (模式切换需另行显式清空)。
+     */
+    getFeedPushedIds(): string[] {
+        return [
+            ...(this.get(DYN_FEED_RESERVED_KEY)?.cachedIds ?? []),
+        ];
+    }
+
+    /**
+     * 批量登记关注流的已推动态 id (去重 + FIFO 上限 500, 立即落盘)
+     * @returns 是否有新增
+     */
+    addFeedPushedIds(ids: string[]): boolean {
+        const current = this.get(DYN_FEED_RESERVED_KEY);
+        const existing = current?.cachedIds ?? [];
+        const known = new Set(existing);
+        const fresh: string[] = [];
+        // 逐个判定并即时记入 known: 同一批次内的重复也只保留一份
+        for (const id of ids) {
+            if (typeof id !== 'string' || known.has(id)) continue;
+            known.add(id);
+            fresh.push(id);
+        }
+        if (fresh.length === 0) return false;
+
+        const merged = [...existing, ...fresh];
+        const cachedIds =
+            merged.length > DYN_FEED_ID_MAX
+                ? merged.slice(merged.length - DYN_FEED_ID_MAX)
+                : merged;
+        this.set(DYN_FEED_RESERVED_KEY, { ...current, cachedIds });
+        return true;
+    }
+
+    /**
+     * 按 id 移除已推登记 (中断回滚用)
+     *
+     * 只影响传入的 id —— 更早轮次的登记一律不动, 否则一次关停会把历史
+     * 去重记录一起清掉, 重启后重新灌一批旧动态。
+     */
+    removeFeedPushedIds(ids: string[]): void {
+        const current = this.get(DYN_FEED_RESERVED_KEY);
+        const existing = current?.cachedIds ?? [];
+        if (existing.length === 0) return;
+        const drop = new Set(ids);
+        const kept = existing.filter((id) => !drop.has(id));
+        if (kept.length === existing.length) return;
+
+        if (kept.length > 0) {
+            this.set(DYN_FEED_RESERVED_KEY, {
+                ...current,
+                cachedIds: kept,
+            });
+        } else if (current?.feed) {
+            // 基线还在: 保留键不能删, 只把集合清空
+            this.set(DYN_FEED_RESERVED_KEY, {
+                ...current,
+                cachedIds: [],
+            });
+        } else {
+            this.remove(DYN_FEED_RESERVED_KEY);
+        }
+    }
+
+    /** 清空已推 id 集合 (保留关注流基线; 无集合时不落盘) */
+    clearFeedPushedIds(): void {
+        const current = this.get(DYN_FEED_RESERVED_KEY);
+        if (!current) return;
+        if ((current.cachedIds?.length ?? 0) === 0) return;
+        this.set(DYN_FEED_RESERVED_KEY, {
+            ...current,
+            cachedIds: [],
+        });
+    }
+
     /** 读取关注流基线 (无记录返回 null) */
     getFeedBaseline(): BiliFeedBaseline | null {
         const feed = this.get(DYN_FEED_RESERVED_KEY)?.feed;
         return feed ? { ...feed } : null;
     }
 
-    /** 写入关注流基线 (立即落盘) */
+    /**
+     * 写入关注流基线 (立即落盘)
+     *
+     * 必须保留保留键下已有的已推 id 集合: 每轮都会写基线,
+     * 若在这里写空数组, 整条流的去重记录每轮都会被抹掉一次。
+     */
     setFeedBaseline(feed: BiliFeedBaseline): void {
-        this.set(DYN_FEED_RESERVED_KEY, { cachedIds: [], feed });
+        const current = this.get(DYN_FEED_RESERVED_KEY);
+        this.set(DYN_FEED_RESERVED_KEY, {
+            cachedIds: current?.cachedIds ?? [],
+            feed,
+        });
     }
 
     /** 清除关注流基线 (无记录时不落盘) */
@@ -157,7 +258,13 @@ export class BiliDynRuntimeStore extends BaseRecordStore<BiliDynRuntimeInfo> {
         for (const [uid, value] of Object.entries(raw)) {
             if (isDynFeedReservedKey(uid)) {
                 const feed = readFeedBaseline(value);
-                if (feed) out[uid] = { cachedIds: [], feed };
+                const cachedIds = readPushedIds(value);
+                // 基线或已推集合任一有效即保留该项
+                if (feed || cachedIds.length > 0) {
+                    out[uid] = feed
+                        ? { cachedIds, feed }
+                        : { cachedIds };
+                }
                 continue;
             }
             const cachedIds = isPlainObject(value)
@@ -179,11 +286,14 @@ export class BiliDynRuntimeStore extends BaseRecordStore<BiliDynRuntimeInfo> {
         return out;
     }
 
-    /** 空 cachedIds 视为无记录, 落盘前清掉; 保留键只看 feed 是否有效 */
+    /** 空 cachedIds 视为无记录, 落盘前清掉; 保留键看基线或已推集合是否有效 */
     protected normalizeBeforeSave(): void {
         for (const uid of this.keys()) {
             if (isDynFeedReservedKey(uid)) {
-                if (!this.data[uid]?.feed) delete this.data[uid];
+                const item = this.data[uid];
+                const hasFeed = Boolean(item?.feed);
+                const hasIds = (item?.cachedIds?.length ?? 0) > 0;
+                if (!hasFeed && !hasIds) delete this.data[uid];
                 continue;
             }
             if ((this.data[uid]?.cachedIds?.length ?? 0) === 0) {
@@ -191,6 +301,23 @@ export class BiliDynRuntimeStore extends BaseRecordStore<BiliDynRuntimeInfo> {
             }
         }
     }
+}
+
+/**
+ * 从原始条目读出已推 id 集合 (剔除非字符串项, 按上限截尾)
+ *
+ * 与普通 uid 的读取走同一套清洗, 但用关注流自己的上限。
+ */
+function readPushedIds(value: unknown): string[] {
+    if (!isPlainObject(value)) return [];
+    const cachedIds = value.cachedIds;
+    if (!Array.isArray(cachedIds)) return [];
+    const clean = cachedIds.filter(
+        (id): id is string => typeof id === 'string',
+    );
+    return clean.length > DYN_FEED_ID_MAX
+        ? clean.slice(clean.length - DYN_FEED_ID_MAX)
+        : clean;
 }
 
 /** 从原始条目读出一条合法基线 (非法字段一律视为无基线) */

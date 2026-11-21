@@ -133,13 +133,17 @@ export const dynAllStatusHandler = async (
     ];
 
     if (enabled) {
-        // 截断的两种来源分开说: 翻页上限丢了动态, 会话上限只截断本会话的推送
+        // 两种上限分开说: 丢弃数可精确计数 (已取到但因每会话配额没推),
+        // 取流被页数上限截断的剩余量未知, 只由标记表达
+        const limitNotes: string[] = [];
+        if ((feed.lastDropped ?? 0) > 0) {
+            limitNotes.push('因每会话配额未推送');
+        }
+        if (feed.lastLimitReached) limitNotes.push('已达单轮上限');
         const limitNote =
-            (feed.lastDropped ?? 0) > 0
-                ? ' (超出单轮上限丢弃)'
-                : feed.lastLimitReached
-                  ? ' (已触及会话推送上限并截断)'
-                  : '';
+            limitNotes.length > 0
+                ? ` (${limitNotes.join(', ')})`
+                : '';
         lines.push(
             `会话推送状态: ${sessionEnabled ? '正常' : '已被禁用 (全量推送同样停止)'}`,
             `关注流基线: ${feed.baselineReady ? '已就绪' : '未就绪'}`,
