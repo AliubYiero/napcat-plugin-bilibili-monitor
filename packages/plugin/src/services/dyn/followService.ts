@@ -36,6 +36,7 @@ import {
 import {
     clearAllDynCachedIds,
     clearDynFeedBaseline,
+    clearDynFeedPushedIds,
     getDynFeedBaseline,
     setDynFeedBaseline,
 } from './runtimeService';
@@ -368,7 +369,13 @@ export async function reconcileToFollowFeed(): Promise<ReconcileResult> {
 
     // 只在「首次进入关注流」时清缓存: 退避重试不该把已推送的缓存再清一遍,
     // 否则每次重试都会让旧动态被当成新动态重推。
-    if (!wasBaselineReady) clearAllDynCachedIds();
+    if (!wasBaselineReady) {
+        clearAllDynCachedIds();
+        // 已推 id 集合在保留键下, 上面那条清空路径本就会跳过它 ——
+        // 不显式清一次, 上个模式残留的 id 会把新模式的动态静默吞掉;
+        // 清空后由首轮的「集合为空只登记不推送」重新建立基准
+        clearDynFeedPushedIds();
+    }
 
     return result;
 }
@@ -386,6 +393,8 @@ export function reconcileToPerUid(): void {
     healthSnapshot.setFeedBaselineReady(false);
     // 关注流模式的缓存是整条流的增量, 与逐主播模式的首轮判定不兼容
     clearAllDynCachedIds();
+    // 已推 id 集合同理: 保留键不在上面那条清空路径的范围内, 必须显式清
+    clearDynFeedPushedIds();
     const monitors = monitorStore().get();
     if (hasOwnershipMarks(monitors)) {
         pluginState.logger.info(

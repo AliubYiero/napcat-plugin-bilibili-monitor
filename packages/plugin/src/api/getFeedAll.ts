@@ -5,8 +5,9 @@
  * - GET /x/polymer/web-dynamic/v1/feed/all         取关注流首页 / 翻页
  *
  * 两者都需要登录态 (authRequest 拦截器自动注入 Cookie)。
- * `feed/all` 带 `update_baseline` 时, 响应同时给出 `update_num` 与新的基线:
- * 前 `update_num` 条就是本次的新动态, 因此不需要第三次请求。
+ * `feed/all` 带 `update_baseline` 时, 响应同时给出 `update_num` 与新的基线。
+ * 但上游实测 `update_num` 不可信 (可为字符串 "0" 却同时带着新条目), 因此本插件
+ * 只把它当展示用的健康数据; 哪些算新动态由本地已推 id 集合判定 (见 ADR 0019)。
  */
 import type { BiliDynamic } from '../store/BiliDynamic.type';
 import authRequest from './authRequest';
@@ -49,7 +50,7 @@ const FEED_ALL_URL =
 const FEED_UPDATE_URL =
     'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all/update';
 
-/** 探测关注列表是否有新动态 (只看 update_num, 空轮次几乎零成本) */
+/** 探测关注列表的更新数量 (仅用于状态页展示, 不参与「哪些算新动态」的判定) */
 export async function api_checkFeedUpdate(
     updateBaseline: string,
 ): Promise<FeedUpdateResponse> {
@@ -65,7 +66,7 @@ export async function api_checkFeedUpdate(
     return res.data;
 }
 
-/** 拉取关注流一页 (带基线时 update_num 表示前几条是新动态) */
+/** 拉取关注流一页 (带基线时返回基线之后的条目, 页内可能夹带已读旧条目) */
 export async function api_getFeedAll(
     params: FeedAllParams = {},
 ): Promise<FeedAllResponse> {

@@ -2,13 +2,14 @@
  * 关注流轮询 (动态监听 V2)
  *
  * 一轮的固定形态:
- * 1. `feed/all/update` 探测关注列表的更新数量 (空轮次几乎零成本)
- * 2. 有更新才 `feed/all` 取列表: 响应里的 `update_num` 表示前几条是新的
- * 3. 需要时按 offset 继续翻页 (单轮最多 5 页), 新动态可能跨页
- * 4. 分发:
+ * 1. `feed/all/update` 探测关注列表的更新数量 (只用于状态页展示)
+ * 2. `feed/all` 取列表, 页内按 id 去重后与「已推 id 集合」比对, 不在集合中的即新动态
+ * 3. 之后仅当上一页仍有未登记的 id 才继续翻页 (单轮最多 5 页), 新动态可能跨页
+ * 4. 取流结束立即把本轮新 id 全部登记进集合 (与推送解耦)
+ * 5. 分发 (集合原本为空时只登记不推送):
  *    - 逐主播推送: 只推「监听列表里且不在全量订阅会话」的目标
  *    - 全量订阅: 把本轮的关注流动态推给所有开启的会话 (每会话上限 20 条)
- * 5. 推进基线
+ * 6. 推进基线; 不推进时把本轮刚登记的那批 id 回滚掉
  *
  * 与逐主播模式的区别: 一条请求覆盖全部主播, 因此可以把检测频率提得很高。
  * 代价是筛选发生在本地 —— 关注列表里任何人的新动态都会先被拉下来。
@@ -31,8 +32,11 @@ import { DYN_PUSH_INTERVAL_MS } from './pushPacing';
 import { buildDynMessage, pushDynToTargets } from './pushService';
 import {
     addDynCachedIds,
+    addDynFeedPushedIds,
     getDynCachedIds,
     getDynFeedBaseline,
+    getDynFeedPushedIds,
+    removeDynFeedPushedIds,
     setDynFeedBaseline,
 } from './runtimeService';
 
@@ -66,9 +70,10 @@ export interface FeedRoundOutcome {
  * 判定本轮该不该推进基线 (纯函数)
  *
  * 只有「完整处理完」才推进: 取流失败、关停中断、分发中断都把位置留给下一轮。
- * 基线是账号级游标, 推早了那些没被处理的动态就永久跳过 —— 宁可重推 (由
- * `cachedIds` 兜住) 也不丢。触到页数上限是唯一例外: 位置照样推进, 但要在
- * 状态里标记截断, 否则插件会长期追不上实时。
+ * 基线是账号级游标, 推早了那些没被处理的动态就永久跳过 —— 因此不推进时调用方
+ * 会把这轮刚登记的 id 回滚掉, 下一轮原样重来 (宁可重推中断轮已发出的少数几条,
+ * 也不丢)。触到页数上限是唯一例外: 位置照样推进, 但要在状态里标记截断, 否则
+ * 插件会长期追不上实时。
  */
 export function resolveFeedRound(
     flags: FeedRoundFlags,
@@ -79,6 +84,66 @@ export function resolveFeedRound(
         advance,
         limitReached: advance && flags.truncatedByPageLimit,
     };
+}
+
+/**
+ * 归一更新数字段 (纯函数)
+ *
+ * 上游实测把 `update_num` 返回成字符串 `"0"` 却同时带着新条目, 因此本值
+ * 只用于状态页展示, 绝不参与「哪些算新动态」的判定。
+ */
+export function toUpdateCount(value: unknown): number {
+    const num =
+        typeof value === 'number'
+            ? value
+            : typeof value === 'string'
+              ? Number(value.trim() === '' ? Number.NaN : value)
+              : Number.NaN;
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.floor(num);
+}
+
+/**
+ * 从一页里挑出真正的新动态 (纯函数)
+ *
+ * 两条过滤同时做: 页内按 `id_str` 去重 (跨页重复条目只保留首次出现),
+ * 以及滤掉已推 id 集合里已有的。顺序按上游给出的先后, 排序由调用方决定。
+ *
+ * 有意不读 `visible`、不读 `module_fold` (含其子 id 列表): 折叠是 B 站
+ * 自己的展示机制, 用户明确要求插件不折叠、逐条按独立动态处理 ——
+ * 后来者不要"顺手"在这里补上可见性过滤或折叠合并。
+ */
+export function selectFreshItems(
+    items: BiliDynamic[],
+    pushedIds: readonly string[],
+): BiliDynamic[] {
+    const known = new Set(pushedIds);
+    const fresh: BiliDynamic[] = [];
+    for (const item of items) {
+        const id = item.id_str;
+        if (!id || known.has(id)) continue;
+        known.add(id);
+        fresh.push(item);
+    }
+    return fresh;
+}
+
+/**
+ * 一页里是否还有未登记的 id (纯函数, 翻页判据)
+ *
+ * 作为 `known` 传入的集合应包含「已推 id」与「之前页已收集的 id」,
+ * 这样跨页重复的条目不会让翻页无休止地继续。
+ */
+export function hasFreshId(
+    items: BiliDynamic[],
+    known: readonly string[],
+): boolean {
+    const seen = new Set(known);
+    for (const item of items) {
+        const id = item.id_str;
+        if (id && !seen.has(id)) return true;
+    }
+    return false;
 }
 
 /** 惰性获取监听存储 (避免模块加载期触达未初始化的 pluginState.ctx) */
@@ -126,24 +191,28 @@ export async function runFollowFeedRound(
             );
             return;
         }
-        const updateNum = probe.data?.update_num ?? 0;
+        // 更新数只用于状态页展示, 不再作为「有没有新动态」的闸门:
+        // 上游实测返回 "0" 的同时仍带着新条目, 按它早退会漏掉整轮
+        const updateNum = toUpdateCount(probe.data?.update_num);
         healthSnapshot.setFeedUpdateNum(updateNum);
-        if (updateNum <= 0) {
-            healthSnapshot.addFeedPush(0, 0);
-            return;
+
+        const fetched = await fetchNewItems(baseline, shouldAbort);
+
+        // 取到就登记, 与推送解耦: 之后无论推送成功与否都不再重推同一条。
+        // 集合原本为空意味着这是一次冷启动 (首次开启 / 升级 / 模式切回),
+        // 本轮只登记不推送, 避免把首页已有的历史动态灌给用户。
+        const coldStart = getDynFeedPushedIds().length === 0;
+        if (fetched.registeredIds.length > 0) {
+            addDynFeedPushedIds(fetched.registeredIds);
         }
 
-        const fetched = await fetchNewItems(
-            baseline,
-            updateNum,
-            shouldAbort,
-        );
         // 取流没成功时不再取列表; 列表为空时也不用分发 (多半是更新被撤回),
         // 这两种情况都交给下面的 resolveFeedRound 决定是否推进基线
         const distributed =
             fetched.failed ||
             fetched.aborted ||
-            fetched.items.length === 0
+            fetched.items.length === 0 ||
+            coldStart
                 ? null
                 : await distribute(fetched.items, shouldAbort);
         const outcome = resolveFeedRound({
@@ -155,24 +224,42 @@ export async function runFollowFeedRound(
 
         if (outcome.advance) {
             saveBaseline(fetched.nextBaseline ?? baseline, updateNum);
-        } else if (fetched.aborted) {
-            pluginState.logger.debug(
-                '关注流本轮被中断, 基线未推进, 下次从同一位置继续',
-            );
-        } else if (distributed?.aborted) {
-            pluginState.logger.debug(
-                `关注流分发被中断 (本轮已推 ${distributed.pushed} 条), 基线未推进`,
+        } else {
+            // 中断回滚: 本轮不推进基线时, 刚登记的 id 必须撤销,
+            // 否则下一轮它们会被当成已推而永久跳过。更早轮次的登记不动。
+            rollbackRegistered(fetched.registeredIds);
+            if (fetched.aborted) {
+                pluginState.logger.debug(
+                    '关注流本轮被中断, 基线未推进, 下次从同一位置继续',
+                );
+            } else if (distributed?.aborted) {
+                pluginState.logger.debug(
+                    `关注流分发被中断 (本轮已推 ${distributed.pushed} 条), 基线未推进`,
+                );
+            }
+        }
+
+        if (
+            coldStart &&
+            outcome.advance &&
+            fetched.registeredIds.length > 0
+        ) {
+            pluginState.logger.info(
+                `关注流已推 id 集合为空, 本轮只登记不推送 (登记 ${fetched.registeredIds.length} 条)`,
             );
         }
 
+        // 两件事性质不同, 不再混进同一个数字:
+        // dropped = 已取到但因每会话配额未推送 (可精确计数);
+        // 取流截断量未知, 只由「已达单轮上限」标记表达
         healthSnapshot.addFeedPush(
             distributed?.pushed ?? 0,
-            outcome.advance ? fetched.dropped : 0,
+            distributed?.droppedByCap ?? 0,
         );
         if (outcome.limitReached) {
             healthSnapshot.markFeedLimit();
             pluginState.logger.warn(
-                `关注流单轮更新超过 ${MAX_PAGES} 页上限, 已推进基线并丢弃 ${fetched.dropped} 条 (落后比丢失更糟)`,
+                `关注流单轮已取满 ${MAX_PAGES} 页仍有未登记的新动态, 已推进基线 (剩余量未知, 落后比丢失更糟)`,
             );
         }
     } catch (error) {
@@ -228,13 +315,13 @@ async function seedBaseline(): Promise<void> {
 
 /** 本轮到的新动态 */
 interface FetchedItems {
-    /** 由旧到新的新动态 */
+    /** 由旧到新的新动态 (不含已推与页内重复) */
     items: BiliDynamic[];
-    /** 因翻页上限被丢弃的条数 */
-    dropped: number;
+    /** 本轮新登记的 id (供回滚用), 与 items 一一对应 */
+    registeredIds: string[];
     /** 下一次要用的基线 (第一页返回值) */
     nextBaseline: string | null;
-    /** 因翻页上限被截断 (不是接口失败, 也不是中断) */
+    /** 已取满页数且最后一页仍有未登记 id (剩余量未知) */
     truncatedByPageLimit: boolean;
     /** 取流中途失败 (错误已写入健康快照) */
     failed: boolean;
@@ -243,34 +330,32 @@ interface FetchedItems {
 }
 
 /**
- * 按 `update_num` 取回本轮的新动态 (必要时翻页)
+ * 取回本轮的新动态 (必要时翻页)
  *
- * `feed/all` 带基线时的语义: 前 `update_num` 条是新的, 更旧的是历史。
- * 若更新量超过一页, `update_num` 会大于首页条数, 此时必须继续翻页,
- * 否则「监听的主播恰好更新在第二页」就会被漏掉。
+ * 新颖性判据是「id 不在已推集合里」, 与上游的更新数字段无关。
+ * 翻页停止条件同样是 id 判据: 首页必取, 之后仅当上一页里仍存在未登记的 id
+ * 才继续 (最多 `MAX_PAGES` 页)。这样确实没有新动态的轮次只产生一次请求。
  *
  * 失败与中断都显式上报: 调用方据此决定要不要推进基线 ——
  * 取流没走完就推进基线, 等于把没推的动态直接丢掉。
  */
 async function fetchNewItems(
     baseline: string,
-    updateNum: number,
     shouldAbort: () => boolean,
 ): Promise<FetchedItems> {
-    const collected: BiliDynamic[] = [];
+    // known = 已推 id + 本次已收集的 id: 跨页重复条目因此不会被算成两次
+    const known = new Set(getDynFeedPushedIds());
+    const items: BiliDynamic[] = [];
     let nextBaseline: string | null = null;
     let offset: string | undefined;
     let hasMore = true;
     let pages = 0;
-    let totalNew = updateNum;
+    let lastPageHadFresh = false;
     let failed = false;
     let aborted = false;
 
-    while (
-        pages < MAX_PAGES &&
-        hasMore &&
-        collected.length < totalNew
-    ) {
+    while (pages < MAX_PAGES && hasMore) {
+        if (pages > 0 && !lastPageHadFresh) break;
         if (shouldAbort()) {
             aborted = true;
             break;
@@ -286,33 +371,39 @@ async function fetchNewItems(
         }
         pages += 1;
         nextBaseline ??= resp.data?.update_baseline ?? null;
-        // 首页的 update_num 才是权威值 (后续页为 0)
-        if (
-            pages === 1 &&
-            typeof resp.data?.update_num === 'number'
-        ) {
-            totalNew = resp.data.update_num;
-        }
-        const items = resp.data?.items ?? [];
-        collected.push(...items);
+
+        const pageItems = resp.data?.items ?? [];
+        // 翻页判据: 这一页里是否还有未登记 (既不在已推集合, 也未在本轮前几页出现过)
+        // 的 id —— 完全没有新动态的页之后就不必再翻了
+        lastPageHadFresh = hasFreshId(pageItems, [...known]);
+        const fresh = selectFreshItems(pageItems, [...known]);
+        for (const item of fresh) known.add(item.id_str);
+        items.push(...fresh);
+
         hasMore = resp.data?.has_more === true;
         offset = resp.data?.offset;
         if (!offset) break;
     }
 
-    const fresh = collected.slice(0, totalNew);
-    const dropped = Math.max(0, totalNew - fresh.length);
+    // 「页数用尽」= 已取满 MAX_PAGES 且上游仍表示有下一页; 末页 has_more 为假
+    // 说明整条流已经取完, 那不是截断。满足这一条且末页仍有未登记 id, 才说明
+    // 后面还有新动态没取到 (剩余量未知)。
     const truncatedByPageLimit =
-        !failed && !aborted && pages >= MAX_PAGES && dropped > 0;
+        !failed &&
+        !aborted &&
+        pages >= MAX_PAGES &&
+        hasMore &&
+        lastPageHadFresh;
+
     return {
-        items: fresh
+        items: items
             .slice()
             .sort(
                 (a, b) =>
                     Number(a.modules.module_author?.pub_ts ?? 0) -
                     Number(b.modules.module_author?.pub_ts ?? 0),
             ),
-        dropped,
+        registeredIds: items.map((item) => item.id_str),
         nextBaseline,
         truncatedByPageLimit,
         failed,
@@ -320,10 +411,21 @@ async function fetchNewItems(
     };
 }
 
+/** 撤销本轮刚登记的新 id 并留痕 (中断回滚) */
+function rollbackRegistered(ids: string[]): void {
+    if (ids.length === 0) return;
+    removeDynFeedPushedIds(ids);
+    pluginState.logger.info(
+        `关注流本轮未推进基线, 已回滚 ${ids.length} 条新登记的动态 id, 下轮原样重来`,
+    );
+}
+
 /** 一轮分发的产出 */
 interface DistributedResult {
     /** 实际推送的条数 (跨会话累计) */
     pushed: number;
+    /** 已取到但因每会话配额未推送的条数 (可精确计数, 供状态页「丢弃数」) */
+    droppedByCap: number;
     /** 是否被调用方中断 (中断后未处理的动态要留给下一轮) */
     aborted: boolean;
 }
@@ -343,7 +445,9 @@ async function distribute(
     let pushed = 0;
 
     for (const item of items) {
-        if (shouldAbort()) return { pushed, aborted: true };
+        if (shouldAbort()) {
+            return { pushed, droppedByCap: 0, aborted: true };
+        }
         const uid = String(item.modules.module_author?.mid ?? '');
         if (!uid) continue;
         const monitor = monitorByUid.get(uid);
@@ -364,6 +468,8 @@ async function distribute(
         if (targets.length === 0) continue;
 
         const parsed = parseBiliDynamic(item);
+        // 空壳动态照旧不推 (推出去只是一条空白消息)。注意它的 id 在取流后
+        // 就已经登记过了, 所以下一轮不会因为"没推成"而重新冒出来
         if (isShell(parsed)) continue;
         await pushDynToTargets(parsed, uid, targets, item);
         pushed += 1;
@@ -371,7 +477,11 @@ async function distribute(
     }
 
     const all = await pushAllSessions(items, shouldAbort);
-    return { pushed: pushed + all.pushed, aborted: all.aborted };
+    return {
+        pushed: pushed + all.pushed,
+        droppedByCap: all.droppedByCap,
+        aborted: all.aborted,
+    };
 }
 
 /**
@@ -393,7 +503,9 @@ async function pushAllSessions(
                 session.type,
             ),
         );
-    if (sessions.length === 0) return { pushed: 0, aborted: false };
+    if (sessions.length === 0) {
+        return { pushed: 0, droppedByCap: 0, aborted: false };
+    }
 
     const recent = items.slice(-MAX_ALL_PER_SESSION);
     const droppedByCap = items.length - recent.length;
@@ -407,8 +519,11 @@ async function pushAllSessions(
     let pushed = 0;
     for (const session of sessions) {
         for (const item of recent) {
-            if (shouldAbort()) return { pushed, aborted: true };
+            if (shouldAbort()) {
+                return { pushed, droppedByCap, aborted: true };
+            }
             const parsed = parseBiliDynamic(item);
+            // 同上: 空壳跳过, 其 id 已登记, 不会被当成新动态重推
             if (isShell(parsed)) continue;
             const uid = String(item.modules.module_author?.mid ?? '');
             await pushDynToTargets(parsed, uid, [session], item);
@@ -416,7 +531,7 @@ async function pushAllSessions(
             await sleep(DYN_PUSH_INTERVAL_MS);
         }
     }
-    return { pushed, aborted: false };
+    return { pushed, droppedByCap, aborted: false };
 }
 
 /** 空壳动态: 无文本、无图片、无载体卡, 推出去只是一条空白消息 */
