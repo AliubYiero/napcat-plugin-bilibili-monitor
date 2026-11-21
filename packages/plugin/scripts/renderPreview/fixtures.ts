@@ -21,10 +21,10 @@ import type {
 } from '../../src/store/biliLiveRoomStore';
 
 /** 主播头像（取自 BilibiliPushCardUI/json/DYNAMIC_TYPE_LIVE_RCMD.json） */
-const AVATAR_URL =
+export const AVATAR_URL =
     'https://i0.hdslb.com/bfs/face/80e56b21d83e39cc325692d5b9a81aa5817c9f46.jpg';
 /** 直播封面（同上，room 545318） */
-const COVER_URL =
+export const COVER_URL =
     'https://i0.hdslb.com/bfs/live/new_room_cover/d591148929597be3dde65aadc1217a9f169e3c85.jpg';
 /** 外部资源清单：末尾会被逐个无 Referer 探测 */
 export const REMOTE_ASSETS = [AVATAR_URL, COVER_URL];

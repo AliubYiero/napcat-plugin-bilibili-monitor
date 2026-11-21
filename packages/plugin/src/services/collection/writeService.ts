@@ -25,6 +25,7 @@ import { pluginState } from '../../core/state';
 import {
     BiliCollectionMonitorStore,
     COLLECTION_KINDS,
+    type CollectionIdentity,
 } from '../../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import {
@@ -42,6 +43,7 @@ import {
 } from './limitService';
 import { parseCollectionLink } from './linkParse';
 import { BiliCollectionPollingService } from './pollingService';
+import { fetchCollectionIdentity } from './uname';
 
 /** 列表类型的中文名 */
 export const COLLECTION_KIND_LABELS: Record<CollectionKind, string> =
@@ -228,6 +230,32 @@ async function resolveList(
     }
 }
 
+/**
+ * 取 UP 的身份 (名字 + 头像)
+ *
+ * 加监听时抓一次并缓存进记录 (design D3)。已有记录抓过身份时直接复用,
+ * 因此重复添加同一条监听不会再打接口 (票 User Story 7)。抓取失败记空串
+ * 并告警, 绝不阻断添加 —— 头像只是卡片装饰。
+ */
+async function fetchIdentityForAdd(
+    mid: string,
+    kind: CollectionKind,
+    listId: string,
+): Promise<CollectionIdentity> {
+    const existing = BiliCollectionMonitorStore.getInstance().find(
+        mid,
+        kind,
+        listId,
+    );
+    if (existing?.avatar !== undefined) {
+        return {
+            uname: existing.uname ?? '',
+            avatar: existing.avatar,
+        };
+    }
+    return fetchCollectionIdentity(mid);
+}
+
 /** 从请求里取出列表身份 (链接优先) */
 function parseRequestIdentity(request: AddCollectionMonitorRequest): {
     mid: string;
@@ -358,6 +386,13 @@ export async function addCollectionMonitors(
         );
     }
 
+    // 与写记录同一事务: 先拿身份, 再逐目标落盘 (失败已收敛为空串)
+    const upIdentity = await fetchIdentityForAdd(
+        mid,
+        resolved.kind,
+        listId,
+    );
+
     const kindLabel = COLLECTION_KIND_LABELS[resolved.kind];
     for (const decision of pending) {
         const { target } = decision;
@@ -366,6 +401,7 @@ export async function addCollectionMonitors(
             resolved.name,
             target,
             resolved.baseline,
+            upIdentity,
         );
         forgetCollectionHealth(
             collectionKey(mid, resolved.kind, listId),

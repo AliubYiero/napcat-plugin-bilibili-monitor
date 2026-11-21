@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { collectCardConfig } from '../../../src/services/live/pushCardService';
+import {
+    collectCardConfig,
+    renderFirstLine,
+    renderTextMessage,
+} from '../../../src/services/live/pushCardService';
 import type {
     BiliLiveRoomInfo,
     BiliLiveRoomStore,
@@ -155,5 +159,120 @@ describe('collectCardConfig 时长口径', () => {
         );
 
         expect(config.averageOnline).toBe(100);
+    });
+});
+
+describe('collectCardConfig UP 名保底', () => {
+    it('快照与变更前快照都没有名字时取兜底名', () => {
+        const latest = roomInfo({ uname: '' });
+        const config = collectCardConfig(
+            { uid: latest.uid, type: 'start_stream' },
+            START_LIVE,
+            latest,
+            undefined,
+            OLD_START + 60,
+            formatTime((OLD_START + 60) * 1000),
+            undefined,
+            '监听记录里的名字',
+        );
+
+        expect(config.upName).toBe('监听记录里的名字');
+    });
+
+    it('兜底名也缺失时取 uid 而非空串', () => {
+        const latest = roomInfo({ uname: '' });
+        const config = collectCardConfig(
+            { uid: latest.uid, type: 'start_stream' },
+            START_LIVE,
+            latest,
+            undefined,
+            OLD_START + 60,
+            formatTime((OLD_START + 60) * 1000),
+            undefined,
+            '',
+        );
+
+        expect(config.upName).toBe(latest.uid);
+    });
+
+    it('快照有名字时不被兜底名顶掉', () => {
+        const latest = roomInfo({ uname: '快照里的名字' });
+        const config = collectCardConfig(
+            { uid: latest.uid, type: 'start_stream' },
+            START_LIVE,
+            latest,
+            undefined,
+            OLD_START + 60,
+            formatTime((OLD_START + 60) * 1000),
+            undefined,
+            '监听记录里的名字',
+        );
+
+        expect(config.upName).toBe('快照里的名字');
+    });
+});
+
+describe('renderFirstLine UP 名保底', () => {
+    const time = formatTime((OLD_START + 60) * 1000);
+
+    it('快照没有名字时用兜底名', () => {
+        const latest = roomInfo({ uname: '' });
+        expect(
+            renderFirstLine(
+                { uid: latest.uid, type: 'start_stream' },
+                time,
+                latest,
+                undefined,
+                '监听记录里的名字',
+            ),
+        ).toContain('「监听记录里的名字」');
+    });
+
+    it('快照与兜底名都缺失时用 uid, 不留空引号对', () => {
+        const latest = roomInfo({ uname: '' });
+        const line = renderFirstLine(
+            { uid: latest.uid, type: 'start_stream' },
+            time,
+            latest,
+            undefined,
+            '',
+        );
+
+        expect(line).toContain(`「${latest.uid}」`);
+        expect(line).not.toContain('「」');
+    });
+
+    it('下播事件的纯文本回退同样用兜底名', () => {
+        const old = roomInfo({ uname: '' });
+        const message = renderTextMessage(
+            { uid: old.uid, type: 'end_stream', oldRoomInfo: old },
+            fakeStore(old),
+            '监听记录里的名字',
+        );
+
+        expect(typeof message).toBe('string');
+        expect(message).toContain('「监听记录里的名字」 结束了直播');
+    });
+
+    it('下播事件快照无名字时同样回落到兜底名', () => {
+        const old = roomInfo({ uname: '' });
+        const latest = roomInfo({
+            live_status: 'offline',
+            live_time: 0,
+            uname: '',
+        });
+        expect(
+            renderFirstLine(
+                {
+                    uid: old.uid,
+                    type: 'end_stream',
+                    oldRoomInfo: old,
+                },
+                time,
+                latest,
+                old,
+                '监听记录里的名字',
+            ),
+        ).toContain('「监听记录里的名字」 结束了直播');
     });
 });

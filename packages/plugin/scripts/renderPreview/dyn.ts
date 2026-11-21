@@ -7,6 +7,9 @@
  *    `detail`, 落快照 `.scratch/render-preview-dyn/feed.json`
  * 2. 之后默认离线, 直接读快照重渲, 调样式不需要再打接口
  *
+ * 末尾另附一条**固定的合集稿件样本** (不依赖快照), 用同一套卡片管线渲染,
+ * 用于目检合集卡的作者位头像与名字 (票 01-collection-avatar)。
+ *
  * 每个样本落五件套:
  * - `{name}.html`           自包含页面, 双击看排版
  * - `{name}.png`            实际渲染结果
@@ -32,7 +35,16 @@ import type {
     OB11MessageData,
     OB11PostSendMsg,
 } from 'napcat-types/napcat-onebot';
-import { buildDynCardModel } from '../../src/services/dyn/dynCardModel';
+import type { CollectionArchive } from '../../src/api/collectionApi';
+import {
+    buildArchiveMessageText,
+    toArchiveCardInput,
+} from '../../src/services/collection/archive';
+import { buildArchiveCardMessages } from '../../src/services/collection/pushService';
+import {
+    buildArchiveCardModel,
+    buildDynCardModel,
+} from '../../src/services/dyn/dynCardModel';
 import {
     buildDynCardMarkup,
     DYN_CARD_RENDER_VIEWPORT,
@@ -50,6 +62,7 @@ import {
     FragmentRenderService,
 } from '../../src/services/fragmentRenderService';
 import type { BiliDynamic } from '../../src/store/BiliDynamic.type';
+import { AVATAR_URL, COVER_URL } from './fixtures';
 import { startMockRenderServer } from './mockServer';
 import { buildShellHtml } from './shell';
 
@@ -109,6 +122,32 @@ const PREVIEW_DEVICE_SCALE_FACTOR = 1.25;
 /** 每次运行的缓存标记: 让浏览器不再复用上一轮的 PNG */
 const RUN_TOKEN = Date.now().toString(36);
 
+/**
+ * 合集稿件固定样本
+ *
+ * 合集监听拿到的只有稿件字段与 UP 身份, 没有动态实体可折叠; 这里手写一份
+ * 真实感数据, 离线也能看清作者位 (头像 + 名字) 与视频卡版式。
+ */
+const ARCHIVE_SAMPLE: {
+    archive: CollectionArchive;
+    uname: string;
+    mid: string;
+    avatar: string;
+} = {
+    archive: {
+        bvid: 'BV1xs411Q7an',
+        title: '【4K】合集样本: 一张卡片看清作者位的头像与名字',
+        cover: COVER_URL,
+        durationSeconds: 12 * 60 + 34,
+        pubdate: 1_764_000_000,
+        view: 123_456,
+        danmaku: 789,
+    },
+    uname: '小栞',
+    mid: '690608693',
+    avatar: AVATAR_URL,
+};
+
 interface Snapshot {
     fetchedAt: string;
     items: BiliDynamic[];
@@ -141,13 +180,16 @@ async function main(): Promise<void> {
 
     console.log(`模拟宿主: ${server.url}`);
     console.log(`产物目录: ${OUTPUT_DIR}`);
-    console.log(`样本数: ${snapshot.items.length}\n`);
+    console.log(
+        `样本数: ${snapshot.items.length} 条动态 + 1 条合集稿件\n`,
+    );
 
     try {
         for (const [index, item] of snapshot.items.entries()) {
             const result = await renderSample(service, item, index);
             results.push(result);
         }
+        results.push(await renderArchiveSample(service));
     } finally {
         await server.close();
     }
@@ -431,6 +473,73 @@ async function renderSample(
     };
 }
 
+/**
+ * 渲染固定的合集稿件样本
+ *
+ * 走生产同一条链路: toArchiveCardInput → buildArchiveCardModel →
+ * buildDynCardMarkup, 产出的消息与纯文本回退也直接复用生产函数。
+ */
+async function renderArchiveSample(
+    service: FragmentRenderService,
+): Promise<RunResult> {
+    const { archive, uname, mid, avatar } = ARCHIVE_SAMPLE;
+    const model = buildArchiveCardModel(
+        toArchiveCardInput(archive, uname, mid, avatar),
+    );
+    const markup = buildDynCardMarkup(model);
+    const name = `00-archive-${archive.bvid}`;
+    const options: FragmentRenderOptions = {
+        ...DYN_CARD_RENDER_VIEWPORT,
+        timeoutMs: PREVIEW_RENDER_TIMEOUT_MS,
+        deviceScaleFactor: PREVIEW_DEVICE_SCALE_FACTOR,
+    };
+
+    await writeFile(
+        join(OUTPUT_DIR, `${name}.html`),
+        buildShellHtml(markup),
+        'utf8',
+    );
+    await writeFile(
+        join(OUTPUT_DIR, `${name}.request.json`),
+        `${JSON.stringify(buildFragmentRequestBody(markup, options), null, 2)}\n`,
+        'utf8',
+    );
+
+    const rendered = await renderWithRetry(service, markup, options);
+    const elapsedMs = rendered.elapsedMs;
+    let imageBase64 = 'BASE64';
+    let ok = false;
+    let note = rendered.result.message ?? '未知原因';
+    if (rendered.result.success && rendered.result.imageBase64) {
+        imageBase64 = rendered.result.imageBase64;
+        const png = Buffer.from(imageBase64, 'base64');
+        await writeFile(join(OUTPUT_DIR, `${name}.png`), png);
+        ok = true;
+        note = `${elapsedMs}ms / ${(png.byteLength / 1024).toFixed(1)}KB`;
+    }
+
+    await writeFile(
+        join(OUTPUT_DIR, `${name}.messages.txt`),
+        // buildArchiveCardMessages 返回的是同一条消息的多个消息段
+        `${describeMessages([buildArchiveCardMessages(archive, uname, mid, avatar, imageBase64)])}\n`,
+        'utf8',
+    );
+
+    await writeFile(
+        join(OUTPUT_DIR, `${name}.fallback.txt`),
+        `${describeMessages([buildArchiveMessageText(archive, uname, mid)])}\n`,
+        'utf8',
+    );
+
+    return {
+        name,
+        ok,
+        note,
+        headline: model.headline,
+        kind: 'archive',
+    };
+}
+
 /** 把消息段列表格式化成可读文本 */
 function describeMessages(
     messages: OB11PostSendMsg['message'][],
@@ -516,7 +625,7 @@ async function writeIndexPage(results: RunResult[]): Promise<void> {
         '<!doctype html>',
         '<html lang="zh-CN"><head><meta charset="utf-8">',
         '<meta http-equiv="Cache-Control" content="no-store">',
-        '<title>动态卡片生图预览</title>',
+        '<title>动态与合集卡片生图预览</title>',
         '<style>',
         'body{margin:0;padding:24px;background:#f4f5f7;',
         'font-family:"Noto Sans CJK SC","Microsoft YaHei",',
@@ -532,8 +641,8 @@ async function writeIndexPage(results: RunResult[]): Promise<void> {
         'img{display:block;max-width:100%;border:1px dashed #E3E5E7}',
         '.fail{color:#ff6699}',
         '</style></head><body>',
-        '<h1>动态卡片生图预览</h1>',
-        `<p class="hint">${results.length} 个样本 · 卡片宽 702px (含边框) · 点击 messages 看实际消息</p>`,
+        '<h1>动态与合集卡片生图预览</h1>',
+        `<p class="hint">${results.length} 个样本 (含 1 条合集稿件) · 卡片宽 702px (含边框) · 点击 messages 看实际消息</p>`,
         ...sections,
         '</body></html>',
         '',

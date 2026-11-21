@@ -56,6 +56,7 @@ function emptyFeedHealth(): FeedHealthView {
         lastUpdateNum: null,
         lastPushed: null,
         lastDropped: null,
+        lastOwnershipSkipped: null,
         lastLimitReached: false,
         baselineReady: false,
         lastReconcileAt: null,
@@ -95,16 +96,17 @@ export class HealthSnapshot {
     /**
      * 开始一轮关注流检测
      *
-     * 顺带把「本轮推送 / 丢弃」清零, 两者都是单轮计数而非累计值。
+     * 顺带把「本轮推送 / 丢弃 / 让位」清零, 三者都是单轮计数而非累计值。
      */
     beginFeedCheck(): void {
         this.feed.lastCheckAt = Date.now();
         this.feed.lastPushed = 0;
         this.feed.lastDropped = 0;
         this.feed.lastLimitReached = false;
+        this.resetFeedOwnershipSkipped();
     }
 
-    /** 探测到的更新数量 (`feed/all/update` 的返回值) */
+    /** 首页响应采集的更新数量 (只用于状态页) */
     setFeedUpdateNum(updateNum: number): void {
         this.feed.lastUpdateNum = updateNum;
     }
@@ -116,7 +118,18 @@ export class HealthSnapshot {
             (this.feed.lastDropped ?? 0) + dropped;
     }
 
-    /** 本轮触到了单轮上限 (翻页上限 / 每会话上限), 状态页要显式说明 */
+    /** 清零本轮「因合集归属让位」计数 (每次开始检测轮时调用) */
+    resetFeedOwnershipSkipped(): void {
+        this.feed.lastOwnershipSkipped = 0;
+    }
+
+    /** 累加本轮因合集归属让位而未从动态侧推送的目标数 (同一动态对多个会话让位会累加多次, D18g) */
+    addFeedOwnershipSkipped(count: number): void {
+        this.feed.lastOwnershipSkipped =
+            (this.feed.lastOwnershipSkipped ?? 0) + count;
+    }
+
+    /** 本轮取流触到页数上限 (每会话配额截断另计为丢弃数), 状态页要显式说明 */
     markFeedLimit(): void {
         this.feed.lastLimitReached = true;
     }

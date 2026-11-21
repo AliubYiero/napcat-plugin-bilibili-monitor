@@ -21,7 +21,12 @@ import type {
     RichTextNode,
     TopicInfo,
 } from '../../store/BiliDynamic.type';
-import { formatArea, formatTime, roomUrl } from '../../utils/format';
+import {
+    formatArea,
+    formatTime,
+    resolveAuthorName,
+    roomUrl,
+} from '../../utils/format';
 
 /** 图片网格最多展示的张数, 超出部分以 +N 标注 */
 export const DYN_CARD_MAX_IMAGES = 9;
@@ -345,7 +350,8 @@ function buildAuthor(
           DEFAULT_VIP_NAME_COLOR
         : null;
     return {
-        name: author?.name ?? '',
+        // 名字缺失时回退到作者 id, 与文本回退同一口径 (design D20)
+        name: resolveAuthorName(author),
         avatar: normalizeImageUrl(author?.face ?? ''),
         isVip,
         nameColor,
@@ -583,6 +589,7 @@ function buildForwardCard(orig: BiliDynamic): DynCardForward {
 /** 把原始动态折叠成卡片中间结果 */
 function buildParts(item: BiliDynamic): CardParts {
     const author = item.modules.module_author;
+    const upName = resolveAuthorName(author);
     const dynamicModule = item.modules.module_dynamic;
     const major = dynamicModule?.major ?? null;
     const pubAction = author?.pub_action ?? '';
@@ -795,11 +802,11 @@ function buildParts(item: BiliDynamic): CardParts {
                       subtitle: '',
                       durationTime: '',
                       badge: '',
-                      stats: author?.name
+                      stats: upName
                           ? [
                                 {
                                     icon: 'up' as const,
-                                    text: author.name,
+                                    text: upName,
                                 },
                             ]
                           : [],
@@ -967,6 +974,8 @@ export interface ArchiveCardInput {
     uname: string;
     /** UP 的 uid (uname 缺失时的作者名兜底) */
     mid: string;
+    /** UP 头像 URL; 空串时作者位渲染占位圆 */
+    avatar: string;
 }
 
 /**
@@ -982,7 +991,7 @@ export function buildArchiveCardModel(
     const action = '投稿了视频';
     const author: DynCardAuthor = {
         name: input.uname || input.mid,
-        avatar: '',
+        avatar: normalizeImageUrl(input.avatar),
         isVip: false,
         nameColor: null,
         isSynthetic: false,

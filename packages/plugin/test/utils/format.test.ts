@@ -1,7 +1,7 @@
 /**
  * 文本格式化工具测试
  *
- * 这四段文本会直接出现在推送卡片与纯文本回退里, 格式一变用户就能
+ * 这些文本会直接出现在推送卡片与纯文本回退里, 格式一变用户就能
  * 看见。期望值是手算/独立换算出的字面量, 不从实现反抄。
  *
  * 分区规则取自 CONTEXT.md「分区 (area)」: 父分区为空或与子分区相同
@@ -12,6 +12,7 @@ import {
     formatArea,
     formatDuration,
     formatTime,
+    resolveAuthorName,
     roomUrl,
 } from '../../src/utils/format';
 
@@ -70,6 +71,29 @@ describe('formatArea', () => {
     it('两者都为空时显示未知分区', () => {
         expect(formatArea(undefined, undefined)).toBe('未知分区');
         expect(formatArea('', '')).toBe('未知分区');
+    });
+});
+
+describe('resolveAuthorName', () => {
+    it('有名字时用名字, 不被作者 id 顶掉', () => {
+        expect(
+            resolveAuthorName({ name: 'UP主', mid: 690608693 }),
+        ).toBe('UP主');
+    });
+
+    it('名字缺失时回退到作者 id', () => {
+        expect(resolveAuthorName({ name: '', mid: 690608693 })).toBe(
+            '690608693',
+        );
+        expect(
+            resolveAuthorName({ name: '', mid: '690608693' }),
+        ).toBe('690608693');
+    });
+
+    it('名字与 id 都缺失时返回空串, 不产出 0 或占位文案', () => {
+        expect(resolveAuthorName({ name: '', mid: 0 })).toBe('');
+        expect(resolveAuthorName({ name: '', mid: '' })).toBe('');
+        expect(resolveAuthorName(undefined)).toBe('');
     });
 });
 

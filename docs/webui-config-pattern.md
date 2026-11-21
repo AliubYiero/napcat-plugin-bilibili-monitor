@@ -124,14 +124,15 @@ export const DEFAULT_PAGE: PageId = 'status';
 
 ## 七、监听状态页
 
-`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面四个 tab: 直播 / 动态 / 合集 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014, 任务拆分见 `docs/monitors-page-plan.md`。
+`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面四个 tab: 直播 / 动态 / 合集 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014。
 
 ### 健康条
 
-- 五块: 直播轮询 / 动态轮询 / 合集轮询 / B 站登录 / 渲染服务。
+- 固定五块: 直播轮询 / 动态轮询 / 合集轮询 / B 站登录 / 渲染服务; 关注流模式 (`dynMode === 'followFeed'`) 在合集轮询之后多一块「关注流」, 其余模式不显示。
 - 状态胶囊 + 关键时间/错误; 无监听显示「空闲 (无监听)」, 未登录跳过动态轮询显示「跳过 (未登录)」, 不当作故障。
 - 健康信息只存内存, 统一标注「本次进程内」; 插件重载后显示「未知/尚未执行」。
 - 渲染服务只在页面打开/手动刷新时探测 (`GET /monitors/health?probe=1`), 结果缓存 60s; 10s 轮询用 `probe=0` 只读缓存。
+- 关注流块的徽章与详情由 `describeFeed` 拼出: 正常态是「更新 N 条, 推送 N 条」+ 检测时间; 另有「对账中」(基线未就绪)、「等待首轮」、「关注流异常」(带错误原文)。有丢弃或触到单轮上限时徽章变「正常（已截断）」并追加「超出每会话配额丢弃 N 条」「已达单轮上限」; 有目标因合集归属让位时再追加「因合集归属让位 N 条」(按被跳过的目标数累计, 属设计内静默, 不算截断); 有对账时间时追加「上次对账 …」。
 
 ### 直播 tab
 
@@ -149,7 +150,7 @@ export const DEFAULT_PAGE: PageId = 'status';
 
 ### 合集 tab
 
-- 按列表聚合: 列表名/列表 id、UP 名/UID、类型 (系列/合集)、目标会话、最近检查、状态 (正常/退避中/失败)。
+- 按列表聚合: 列表名/列表 id、UP 头像 + 名称/UID、类型 (系列/合集)、目标会话、最近检查、状态 (正常/退避中/失败)。名称与头像取自监听记录 (`uname` / `avatar`), 列表本身不再额外请求; 记录里没有头像时画首字占位圆。
 - 状态徽章来自记录级健康 (`consecutiveFailures` / `backoffUntil`), 只存内存; 未登录时新增返回 `login_required`。
 - 新增弹窗类别三选一 (直播/动态/合集); 合集一侧接受链接或「UID + 列表 id」, 类型可留空自动识别。
 - 与指令共用同一套静默写入 (`addCollectionMonitors` / `removeCollectionMonitor`), 不出现两套语义。
@@ -193,6 +194,7 @@ export const DEFAULT_PAGE: PageId = 'status';
 - 卡片 hover 只改阴影, **不用 `transform` 位移** (入场动画同理); 祖先的 transform 会形成堆叠上下文, 遮挡内部下拉面板。
 - 下拉 / 筛选控件统一复用 `configFields/SelectBox`, **不用原生 `<select>`**; 面板经 portal 挂到 `document.body` 并用 `fixed` 定位, 避免被卡片堆叠上下文或滚动容器裁剪。
 - 图标用 SVG 组件 (`components/Icons.tsx`), **不使用 emoji**。
+- 用户头像统一用 `components/UserAvatar` (圆形容器 + 首字占位, 图片加载失败时隐藏图片露出占位, 不留破图); 直播与合集两处表格同一尺寸 (`h-8 w-8`), 新增头像位照此复用, 不各自内联。
 - 新增页面/组件延续既有设计语言, 不做单页面特调。
 
 ## 九、构建与测试

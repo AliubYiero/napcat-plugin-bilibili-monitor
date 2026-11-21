@@ -199,17 +199,24 @@ export function describeFeed(
     }
     const dropped = feed.lastDropped ?? 0;
     const pushed = feed.lastPushed ?? 0;
-    // 触到上限有两种, 别混成一句: 翻页上限会真的丢动态 (丢弃计数 > 0),
-    // 每会话条数上限只是截断该会话的推送量 (不丢关注流)
+    // 归属让位是「按设计静默」, 不是截断, 只作为可观测计数展示
+    const ownershipSkipped = feed.lastOwnershipSkipped ?? 0;
+    // 触到上限有两种, 别混成一句: 丢弃数是已取到但因每会话配额没推的条数
+    // (可精确计数), 取流被页数上限截断的剩余量未知, 只由标记表达
     const truncated = dropped > 0 || feed.lastLimitReached;
     const summary = `更新 ${feed.lastUpdateNum ?? 0} 条, 推送 ${pushed} 条`;
+    const limitNotes: string[] = [];
+    if (dropped > 0)
+        limitNotes.push(`超出每会话配额丢弃 ${dropped} 条`);
+    if (feed.lastLimitReached) limitNotes.push('已达单轮上限');
     const parts: string[] = [
         truncated
-            ? dropped > 0
-                ? `${summary}, 超出单轮上限丢弃 ${dropped} 条`
-                : `${summary}, 已触及会话推送上限并截断`
+            ? `${summary}, ${limitNotes.join(', ')}`
             : `${summary} · 检测于 ${formatRelative(feed.lastCheckAt, now)}`,
     ];
+    if (ownershipSkipped > 0) {
+        parts.push(`因合集归属让位 ${ownershipSkipped} 条`);
+    }
     if (feed.lastReconcileAt !== null) {
         parts.push(
             `上次对账 ${formatRelative(feed.lastReconcileAt, now)}`,

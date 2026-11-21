@@ -40,11 +40,16 @@ vi.mock('../../../src/api/collectionApi', async () => {
     };
 });
 
+vi.mock('../../../src/api/getUserCard', () => ({
+    api_getUserCard: vi.fn(),
+}));
+
 import {
     api_getSeasonArchives,
     api_getSeriesArchives,
     api_getSeriesInfo,
 } from '../../../src/api/collectionApi';
+import { api_getUserCard } from '../../../src/api/getUserCard';
 import {
     addCollectionMonitors,
     removeCollectionMonitor,
@@ -54,6 +59,7 @@ import { BiliLimitStore } from '../../../src/store/biliLimitStore';
 import { resetFakeState } from '../../helpers/pluginState';
 
 const GROUP = { id: '100', type: 'group' } as const;
+const GROUP2 = { id: '101', type: 'group' } as const;
 const store = BiliCollectionMonitorStore.getInstance();
 const limitStore = BiliLimitStore.getInstance();
 
@@ -112,6 +118,16 @@ const SEASON_ARCHIVES = {
     },
 };
 
+/** 默认的 UP 用户卡片响应 */
+const USER_CARD = {
+    code: 0,
+    data: {
+        mid: '1',
+        name: '小栞',
+        avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+    },
+};
+
 beforeEach(() => {
     resetFakeState();
     store.reset();
@@ -121,6 +137,8 @@ beforeEach(() => {
     vi.mocked(api_getSeriesInfo).mockReset();
     vi.mocked(api_getSeriesArchives).mockReset();
     vi.mocked(api_getSeasonArchives).mockReset();
+    vi.mocked(api_getUserCard).mockReset();
+    vi.mocked(api_getUserCard).mockResolvedValue(USER_CARD as never);
 });
 
 describe('成功路径', () => {
@@ -215,6 +233,133 @@ describe('成功路径', () => {
         expect(store.find('1', 'series', '2')).toMatchObject({
             lastSeenBvid: '',
             lastSeenAt: 0,
+        });
+    });
+});
+
+describe('UP 身份 (名字 + 头像)', () => {
+    /** 让系列探测成功 */
+    function mockSeries() {
+        vi.mocked(api_getSeriesInfo).mockResolvedValue(
+            SERIES_INFO as never,
+        );
+        vi.mocked(api_getSeriesArchives).mockResolvedValue(
+            SERIES_ARCHIVES as never,
+        );
+    }
+
+    it('加监听时抓一次用户卡片并随记录落盘', async () => {
+        mockSeries();
+
+        await addCollectionMonitors({
+            uid: '1',
+            listId: '2',
+            kind: 'series',
+            targets: [GROUP],
+        });
+
+        expect(api_getUserCard).toHaveBeenCalledTimes(1);
+        expect(api_getUserCard).toHaveBeenCalledWith('1');
+        expect(store.find('1', 'series', '2')).toMatchObject({
+            uname: '小栞',
+            avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+        });
+    });
+
+    it('返回码非 0 时记空串, 添加照常成功', async () => {
+        mockSeries();
+        vi.mocked(api_getUserCard).mockResolvedValue({
+            code: -404,
+            message: '啥都木有',
+        } as never);
+
+        const results = await addCollectionMonitors({
+            uid: '1',
+            listId: '2',
+            kind: 'series',
+            targets: [GROUP],
+        });
+
+        expect(results[0]?.ok).toBe(true);
+        expect(store.find('1', 'series', '2')).toMatchObject({
+            uname: '',
+            avatar: '',
+        });
+    });
+
+    it('请求抛错时记空串, 添加照常成功', async () => {
+        mockSeries();
+        vi.mocked(api_getUserCard).mockRejectedValue(
+            new Error('network down'),
+        );
+
+        const results = await addCollectionMonitors({
+            uid: '1',
+            listId: '2',
+            kind: 'series',
+            targets: [GROUP],
+        });
+
+        expect(results[0]?.ok).toBe(true);
+        expect(store.find('1', 'series', '2')).toMatchObject({
+            uname: '',
+            avatar: '',
+        });
+    });
+
+    it('已有记录带身份时同一个会话重复添加不再请求', async () => {
+        store.add(
+            { mid: '1', kind: 'series', listId: '2' },
+            '直播回放',
+            GROUP,
+            { lastSeenBvid: 'BV1', lastSeenAt: 100 },
+            {
+                uname: '小栞',
+                avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+            },
+        );
+        mockSeries();
+
+        const results = await addCollectionMonitors({
+            uid: '1',
+            listId: '2',
+            kind: 'series',
+            targets: [GROUP],
+        });
+
+        expect(results[0]?.code).toBe('duplicate');
+        expect(api_getUserCard).not.toHaveBeenCalled();
+    });
+
+    it('已有记录带身份时新增另一个群会话也不重复请求', async () => {
+        store.add(
+            { mid: '1', kind: 'series', listId: '2' },
+            '直播回放',
+            GROUP,
+            { lastSeenBvid: 'BV1', lastSeenAt: 100 },
+            {
+                uname: '小栞',
+                avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+            },
+        );
+        mockSeries();
+
+        const results = await addCollectionMonitors({
+            uid: '1',
+            listId: '2',
+            kind: 'series',
+            targets: [GROUP2],
+        });
+
+        expect(results[0]?.ok).toBe(true);
+        expect(api_getUserCard).not.toHaveBeenCalled();
+        expect(store.find('1', 'series', '2')?.to).toEqual([
+            GROUP,
+            GROUP2,
+        ]);
+        expect(store.find('1', 'series', '2')).toMatchObject({
+            uname: '小栞',
+            avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
         });
     });
 });

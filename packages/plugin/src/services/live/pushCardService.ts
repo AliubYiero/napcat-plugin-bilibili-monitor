@@ -105,12 +105,35 @@ export interface CardConfig {
 }
 
 /**
+ * 解算推送里显示的 UP 名（第一行文本与卡片共用同一条链路）
+ *
+ * 回退链: 最新快照 → 变更前快照 → 兜底名（监听记录里的名字）→ uid。
+ * 逐级 trim, 空串视为缺失; 以 uid 收尾保证永不出现空的引号对。
+ * 两处渲染共用本函数, 避免各自拼链导致卡片与第一行文本不一致。
+ */
+export function resolveLiveDisplayName(
+    event: ChangeEvent,
+    latest: BiliLiveRoomInfo | undefined,
+    old: BiliLiveRoomInfo | undefined,
+    fallbackUname?: string,
+): string {
+    const candidates = [latest?.uname, old?.uname, fallbackUname];
+    for (const candidate of candidates) {
+        const name = (candidate ?? '').trim();
+        if (name) return name;
+    }
+    return event.uid;
+}
+
+/**
  * 构建推送消息：优先返回三段式 [文本, 图片, 链接]，
  * 数据不足、渲染失败或异常时返回 null，由调用方回退纯文本。
+ * @param fallbackUname 兜底 UP 名（监听记录里的名字）
  */
 export async function buildPushCardMessage(
     event: ChangeEvent,
     roomStore: BiliLiveRoomStore,
+    fallbackUname?: string,
 ): Promise<OB11PostSendMsg['message'] | null> {
     try {
         const latest = roomStore.get(event.uid);
@@ -122,7 +145,13 @@ export async function buildPushCardMessage(
 
         // 第一行文本与链接（数据源与纯文本回退一致）
         const time = formatTime(Date.now());
-        const firstLine = renderFirstLine(event, time, latest, old);
+        const firstLine = renderFirstLine(
+            event,
+            time,
+            latest,
+            old,
+            fallbackUname,
+        );
         if (!firstLine) return null;
 
         const nowSec = Math.floor(Date.now() / 1000);
@@ -134,6 +163,7 @@ export async function buildPushCardMessage(
             nowSec,
             time,
             roomStore,
+            fallbackUname,
         );
 
         // 渲染卡片片段为图片（宽度由 CSS 自适应，长标题由省略号截断）
@@ -181,32 +211,50 @@ export async function buildPushCardMessage(
 export async function buildChangeMessage(
     event: ChangeEvent,
     roomStore: BiliLiveRoomStore,
+    fallbackUname?: string,
 ): Promise<OB11PostSendMsg['message'] | null> {
-    const imageMessage = await buildPushCardMessage(event, roomStore);
-    return imageMessage ?? renderTextMessage(event, roomStore);
+    const imageMessage = await buildPushCardMessage(
+        event,
+        roomStore,
+        fallbackUname,
+    );
+    return (
+        imageMessage ??
+        renderTextMessage(event, roomStore, fallbackUname)
+    );
 }
 
-/** 渲染推送消息第一行（事件描述），无法渲染时返回 null */
+/**
+ * 渲染推送消息第一行（事件描述），无法渲染时返回 null
+ * @param fallbackUname 兜底 UP 名, 与卡片配置共用 resolveLiveDisplayName
+ */
 export function renderFirstLine(
     event: ChangeEvent,
     time: string,
     latest: BiliLiveRoomInfo | undefined,
     old: BiliLiveRoomInfo | undefined,
+    fallbackUname?: string,
 ): string | null {
+    const uname = resolveLiveDisplayName(
+        event,
+        latest,
+        old,
+        fallbackUname,
+    );
     switch (event.type) {
         case 'start_stream':
             // 开播事件显示开播时间而非事件发生时间
             return latest
                 ? latest.live_time > 0
-                    ? `[${formatTime(latest.live_time * 1000)}] 「${latest.uname}」 开始了直播 「${latest.title}」`
-                    : `[${time}] 「${latest.uname}」 开始了直播 「${latest.title}」`
+                    ? `[${formatTime(latest.live_time * 1000)}] 「${uname}」 开始了直播 「${latest.title}」`
+                    : `[${time}] 「${uname}」 开始了直播 「${latest.title}」`
                 : null;
         case 'restart_stream':
             // 与开播事件一致：显示新一场的开播时间
             return latest
                 ? latest.live_time > 0
-                    ? `[${formatTime(latest.live_time * 1000)}] 「${latest.uname}」 重新开播了 「${latest.title}」`
-                    : `[${time}] 「${latest.uname}」 重新开播了 「${latest.title}」`
+                    ? `[${formatTime(latest.live_time * 1000)}] 「${uname}」 重新开播了 「${latest.title}」`
+                    : `[${time}] 「${uname}」 重新开播了 「${latest.title}」`
                 : null;
         case 'end_stream': {
             if (!old) return null;
@@ -219,12 +267,12 @@ export function renderFirstLine(
                 durationSec > 0
                     ? `，直播时长 ${formatDuration(durationSec)}`
                     : '';
-            return `[${time}] 「${old.uname}」 结束了直播${durationText}`;
+            return `[${time}] 「${uname}」 结束了直播${durationText}`;
         }
         case 'title_changed':
         case 'offline_title_changed':
             return latest
-                ? `[${time}] 「${latest.uname}」 修改了直播标题 「${event.oldValue ?? ''}」→「${event.newValue ?? ''}」`
+                ? `[${time}] 「${uname}」 修改了直播标题 「${event.oldValue ?? ''}」→「${event.newValue ?? ''}」`
                 : null;
         case 'area_changed':
         case 'offline_area_changed': {
@@ -235,17 +283,21 @@ export function renderFirstLine(
             const newArea = event.newValue as
                 | { parent?: string; area?: string }
                 | undefined;
-            return `[${time}] 「${latest.uname}」 修改了直播分区 「${formatArea(oldArea?.parent, oldArea?.area)}」→「${formatArea(newArea?.parent, newArea?.area)}」`;
+            return `[${time}] 「${uname}」 修改了直播分区 「${formatArea(oldArea?.parent, oldArea?.area)}」→「${formatArea(newArea?.parent, newArea?.area)}」`;
         }
         default:
             return null;
     }
 }
 
-/** 时长行（开播时间为 0 或时长异常时返回 null，以便过滤掉） */
+/**
+ * 渲染纯文本推送（卡片不可用时的回退载体）
+ * @param fallbackUname 兜底 UP 名, 与卡片配置共用同一条回退链
+ */
 export function renderTextMessage(
     event: ChangeEvent,
     roomStore: BiliLiveRoomStore,
+    fallbackUname?: string,
 ): OB11PostSendMsg['message'] | null {
     const latest = roomStore.get(event.uid);
     const old = event.oldRoomInfo;
@@ -253,7 +305,13 @@ export function renderTextMessage(
     const nowSec = Math.floor(Date.now() / 1000);
 
     // 第一行统一由 renderFirstLine 生成, 保证与图片卡片一致
-    const firstLine = renderFirstLine(event, time, latest, old);
+    const firstLine = renderFirstLine(
+        event,
+        time,
+        latest,
+        old,
+        fallbackUname,
+    );
     if (!firstLine) return null;
 
     switch (event.type) {
@@ -491,6 +549,7 @@ export function collectCardConfig(
     nowSec: number,
     time: string,
     roomStore?: BiliLiveRoomStore,
+    fallbackUname?: string,
 ): CardConfig {
     // 数据源回退链：latest 优先，缺失时回退到变更前快照 old
     // （end_stream 时 latest 已更新为离线数据，live_time 为 0、标题可能为空）
@@ -501,7 +560,13 @@ export function collectCardConfig(
         old?.cover_from_user ||
         old?.keyframe ||
         '';
-    const upName = latest?.uname || old?.uname || '';
+    // UP 名与第一行文本共用同一条回退链（以 uid 收尾, 永不空名）
+    const upName = resolveLiveDisplayName(
+        event,
+        latest,
+        old,
+        fallbackUname,
+    );
     const title = latest?.title || old?.title || '';
     const parentArea =
         latest?.parent_area_name || old?.parent_area_name || '';

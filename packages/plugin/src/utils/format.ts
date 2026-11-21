@@ -36,3 +36,35 @@ export function formatArea(parent?: string, area?: string): string {
 export function roomUrl(roomId?: number): string {
     return roomId ? `https://live.bilibili.com/${roomId}` : '';
 }
+
+/** 作者标识: 上游作者字段里与本函数相关的两支 */
+export interface AuthorIdentity {
+    name?: string;
+    mid?: number | string;
+}
+
+/**
+ * 作者显示名: 名字缺失时回退到作者 id
+ *
+ * 与合集侧的「名字或 mid」同一口径 (design D20): 上游没给名字时至少留下
+ * 可定位的标识。两个字段都缺失时返回空串, 不发明「未知 UP」这类无信息
+ * 文案。纯文本回退 (parserService) 与卡片 (dynCardModel) 共用本函数,
+ * 保证两条渲染路径给出同一个名字。
+ */
+export function resolveAuthorName(
+    author?: AuthorIdentity | null,
+): string {
+    const name = author?.name ?? '';
+    if (name) return name;
+    const mid = author?.mid;
+    // 0 与空串都视为缺失: B 站真实 uid 恒为正整数
+    if (
+        mid === undefined ||
+        mid === null ||
+        mid === 0 ||
+        mid === ''
+    ) {
+        return '';
+    }
+    return String(mid);
+}

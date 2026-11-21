@@ -127,6 +127,7 @@ const feed = (
     lastUpdateNum: null,
     lastPushed: null,
     lastDropped: null,
+    lastOwnershipSkipped: null,
     lastLimitReached: false,
     baselineReady: false,
     lastReconcileAt: null,
@@ -180,19 +181,64 @@ describe('关注流健康视图', () => {
         expect(dropped.tone).toBe('warn');
         expect(dropped.detail).toContain('丢弃 100 条');
 
-        // 每会话条数上限只置标记, 不产生丢弃计数, 也必须算截断
-        expect(
-            describeFeed(
-                feed({
-                    baselineReady: true,
-                    lastCheckAt: now,
-                    lastUpdateNum: 30,
-                    lastPushed: 20,
-                    lastLimitReached: true,
-                }),
-                now,
-            ).label,
-        ).toBe('正常（已截断）');
+        // 取流被页数上限截断只置标记, 不产生丢弃计数, 也必须算截断
+        const limitOnly = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastUpdateNum: 30,
+                lastPushed: 20,
+                lastLimitReached: true,
+            }),
+            now,
+        );
+        expect(limitOnly.label).toBe('正常（已截断）');
+        expect(limitOnly.detail).toContain('已达单轮上限');
+
+        // 三个维度同时出现时分别表达, 不并成一个数字
+        const threeways = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastUpdateNum: 30,
+                lastPushed: 20,
+                lastDropped: 5,
+                lastLimitReached: true,
+                lastOwnershipSkipped: 4,
+            }),
+            now,
+        );
+        expect(threeways.detail).toContain('超出每会话配额丢弃 5 条');
+        expect(threeways.detail).toContain('已达单轮上限');
+        expect(threeways.detail).toContain('因合集归属让位 4 条');
+    });
+
+    it('归属让位条数单独展示, 不算截断', () => {
+        const badge = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastUpdateNum: 5,
+                lastPushed: 3,
+                lastOwnershipSkipped: 2,
+            }),
+            now,
+        );
+        expect(badge.label).toBe('正常');
+        expect(badge.tone).toBe('ok');
+        expect(badge.detail).toContain('因合集归属让位 2 条');
+    });
+
+    it('没有让位时不出现让位文案', () => {
+        const badge = describeFeed(
+            feed({
+                baselineReady: true,
+                lastCheckAt: now,
+                lastOwnershipSkipped: 0,
+            }),
+            now,
+        );
+        expect(badge.detail).not.toContain('让位');
     });
 });
 

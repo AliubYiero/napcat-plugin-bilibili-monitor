@@ -9,6 +9,10 @@
  *   「原动态文本 + 其配图」
  * - LIVE_RCMD: 逐目标判断，已在 live store 监听该主播的目标跳过
  *   (由直播推送负责)，否则复用 buildChangeMessage 开播卡片
+ * - 视频/合集类动态: 推送前先做归属判定 (D18b), 只对「也在监听命中
+ *   列表」的目标让位, 其它目标照常收到 (同一稿件的判定与告警按条只做一次)
+ * - 视频/合集类动态逐目标去重 (D17 / D18): 目标循环内先查该会话是否已
+ *   推过该 bvid, 已推则跳过; 发送成功后才登记
  */
 
 import type {
@@ -18,6 +22,7 @@ import type {
 import { pluginState } from '../../core/state';
 import type { BiliDynamic } from '../../store/BiliDynamic.type';
 import type { BiliDynamicMonitorToInfo } from '../../store/biliDynMonitorStore';
+import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { BiliLiveMonitorStore } from '../../store/biliLiveMonitorStore';
 import { BiliLiveRoomStore } from '../../store/biliLiveRoomStore';
 import {
@@ -25,8 +30,20 @@ import {
     createTextMessage,
     sendReplyByToInfo,
 } from '../../utils/messageSend';
+import {
+    isOwnershipCoveredForTarget,
+    isVideoInMonitoredList,
+    OWNERSHIP_MISS,
+    type OwnershipResult,
+} from '../collection/ownershipService';
+import { healthSnapshot } from '../health/healthSnapshot';
 import { buildChangeMessage } from '../live/pushCardService';
-import { extractBvid, rememberVideoPushed } from '../videoDedupe';
+import {
+    extractBvid,
+    hasVideoPushed,
+    rememberVideoPushed,
+    sessionKeyOf,
+} from '../videoDedupe';
 import { buildDynCardModel, type DynCardModel } from './dynCardModel';
 import { renderDynCard } from './dynCardService';
 import type { ParsedDyn } from './parserService';
@@ -241,8 +258,57 @@ export async function buildDynDelivery(
 }
 
 /**
+ * 视频/合集类动态的归属判定 (D18b / D18g)
+ *
+ * 命中受监听的合集/系列时记 debug 与一条含 bvid 的告警, 并把结论交给
+ * 推送层; 是否真的让位由「该目标会话是否监听这个列表」逐目标决定。
+ *
+ * 非视频类、取不到 bvid 的动态一律按未命中返回 (零成本, 不发请求)。
+ *
+ * UGC_SEASON 的 `module_author.mid` 是稿件 aid 而不是 UP 的 mid,
+ * 故把它标为不可信, 由判定服务用 view 接口换出 `owner.mid`。
+ */
+export async function resolveDynOwnership(
+    dyn: ParsedDyn,
+    hostUid: string,
+): Promise<OwnershipResult> {
+    if (dyn.kind !== 'video' && dyn.kind !== 'ugc_season') {
+        return OWNERSHIP_MISS;
+    }
+    const bvid = extractBvid(dyn.jumpUrl);
+    if (!bvid) return OWNERSHIP_MISS;
+
+    const result = await isVideoInMonitoredList(hostUid, bvid, {
+        authorMidTrusted: dyn.kind === 'video',
+    });
+    if (!result.owned) return result;
+
+    pluginState.logger.debug(
+        `动态 ${dyn.id} (bvid=${bvid}) 落在受监听列表 ${result.kind}:${result.listId}, 命中归属 (是否让位按目标会话裁)`,
+    );
+    pluginState.logger.warn(
+        `(；′⌒\`) 视频归属让位: bvid=${bvid}, 命中列表 ${result.kind}:${result.listId}, 监听该列表的会话不再从动态侧收到`,
+    );
+    return result;
+}
+
+/** pushDynToTargets 的可选项 */
+export interface PushDynOptions {
+    /**
+     * 已经算好的归属判定 (分发前的按条预筛产物)
+     *
+     * 传入后不再重复判定: 同一稿件推给多个会话时, 判定与告警只在
+     * 按条预筛时记一次; 逐目标的让位与计数在推送时按会话裁。
+     */
+    ownership?: OwnershipResult;
+}
+
+/**
  * 将一条解析后的动态推送到目标列表
- * LIVE_RCMD 逐目标判断是否复用直播开播卡片
+ *
+ * 返回**实际送达的目标数** (让位、去重跳过、已由直播侧负责、发送失败都不计),
+ * 调用方据此决定要不要把这轮算作「推了一条」。
+ * LIVE_RCMD 逐目标判断是否复用直播开播卡片;
  * 非 LIVE_RCMD 的卡片每轮只渲染一次, 所有目标复用同一份消息段
  */
 export async function pushDynToTargets(
@@ -250,8 +316,38 @@ export async function pushDynToTargets(
     hostUid: string,
     targets: BiliDynamicMonitorToInfo[],
     item: BiliDynamic | null = null,
-): Promise<void> {
-    if (targets.length === 0) return;
+    options: PushDynOptions = {},
+): Promise<number> {
+    if (targets.length === 0) return 0;
+
+    // 归属优先 (D18b): 落在受监听列表里的稿件只对「也在监听该列表」的
+    // 会话让位; 没监听该列表的会话照常从动态侧收到。判定在逐目标循环
+    // 之外, 每条动态只做一次。
+    const ownership =
+        options.ownership ??
+        (await resolveDynOwnership(dyn, hostUid));
+
+    // 视频/合集类动态才进逐会话去重 (D17 / D18); 其它类型 bvid 恒为空。
+    // UGC_SEASON 的 `module_author.mid` 是稿件 aid 而非 UP 的 mid, 旧实现
+    // 按 hostUid 分组时动态侧记在 aid 下、合集侧记在真实 mid 下, 两侧的键
+    // 永远撞不上, 去重等于失效 —— 按会话键后两侧才共享同一组记录。
+    const bvid =
+        dyn.kind === 'video' || dyn.kind === 'ugc_season'
+            ? extractBvid(dyn.jumpUrl)
+            : '';
+
+    // 逐目标裁归属: 命中的稿件只对被该列表覆盖的会话让位, 并记一次
+    // 「本轮少推」。先裁再渲染, 全部让位时连卡片都不必生成。
+    const recipients = targets.filter((toInfo) => {
+        if (!isOwnershipCoveredForTarget(ownership, toInfo))
+            return true;
+        healthSnapshot.addFeedOwnershipSkipped(1);
+        pluginState.logger.debug(
+            `目标 ${toInfo.type}:${toInfo.id} 也在监听列表 ${ownership.kind}:${ownership.listId}, 动态 ${dyn.id} (bvid=${bvid}) 从动态侧让位`,
+        );
+        return false;
+    });
+    if (recipients.length === 0) return 0;
 
     // 卡片只渲染一次, 所有目标复用; LIVE_RCMD 用到时才渲染 (多数情况走直播卡)
     let delivered: OB11PostSendMsg['message'][] | null =
@@ -265,10 +361,17 @@ export async function pushDynToTargets(
         return delivered;
     };
 
-    let sentAny = false;
-
-    for (const toInfo of targets) {
+    let sent = 0;
+    for (const toInfo of recipients) {
+        const sessionKey = sessionKeyOf(toInfo.type, toInfo.id);
         try {
+            // 该会话已推过这张稿件 → 跳过, 其它会话照常收到
+            if (bvid && hasVideoPushed(sessionKey, bvid)) {
+                pluginState.logger.debug(
+                    `目标 ${sessionKey} 已推送过稿件 ${bvid}, 跳过`,
+                );
+                continue;
+            }
             if (
                 dyn.kind === 'live' &&
                 isLiveMonitored(hostUid, toInfo)
@@ -283,24 +386,31 @@ export async function pushDynToTargets(
                 // 优先用直播开播卡片; 缺房间基线时退回动态卡片 (直播载体卡)
                 const message = await buildLiveCardForDyn(hostUid);
                 if (message) {
-                    await sendReplyByToInfo(
+                    const ok = await sendReplyByToInfo(
                         pluginState.ctx,
                         toInfo,
                         message,
                     );
-                    sentAny = true;
+                    if (ok) sent += 1;
                     continue;
                 }
             }
 
+            let deliveredToTarget = false;
             for (const message of await getDelivered()) {
-                await sendReplyByToInfo(
+                const ok = await sendReplyByToInfo(
                     pluginState.ctx,
                     toInfo,
                     message,
                 );
-                sentAny = true;
+                if (ok) deliveredToTarget = true;
             }
+            // 与合集推送共享同一张表: 发送成功才登记, 提前登记会让另一侧
+            // 在该目标失败后彻底收不到 (D18)
+            if (bvid && deliveredToTarget) {
+                rememberVideoPushed(sessionKey, bvid);
+            }
+            if (deliveredToTarget) sent += 1;
         } catch (err) {
             pluginState.logger.error(
                 `推送动态到 ${toInfo.type}:${toInfo.id} 失败:`,
@@ -308,15 +418,7 @@ export async function pushDynToTargets(
             );
         }
     }
-
-    // 与合集推送共享去重表: 真发出去了才登记, 否则会吞掉合集侧本该推的那条 (D11)
-    if (
-        sentAny &&
-        (dyn.kind === 'video' || dyn.kind === 'ugc_season')
-    ) {
-        const bvid = extractBvid(dyn.jumpUrl);
-        if (bvid) rememberVideoPushed(hostUid, bvid);
-    }
+    return sent;
 }
 
 /** 判断某目标是否在 live store 中监听了该主播 */
@@ -344,5 +446,7 @@ async function buildLiveCardForDyn(
     return buildChangeMessage(
         { uid, type: 'start_stream', newValue: 'streaming' },
         BiliLiveRoomStore.getInstance(),
+        // 兜底名取动态监听记录里的 UP 名
+        BiliDynMonitorStore.getInstance().getByUid(uid)?.uname,
     );
 }

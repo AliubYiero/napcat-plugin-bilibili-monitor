@@ -256,9 +256,11 @@ export class BiliLivePollingService {
             }
 
             // 4. 渲染推送消息: 优先图片卡片, 渲染失败时回退纯文本
+            //    兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
             const message = await buildChangeMessage(
                 event,
                 this.roomStore,
+                monitor.uname,
             );
             if (!message) {
                 pluginState.logger.debug(
@@ -387,6 +389,7 @@ export class BiliLivePollingService {
                 const endMessage = await buildChangeMessage(
                     endEvent,
                     this.roomStore,
+                    monitor?.uname,
                 );
                 if (endMessage) {
                     for (const toInfo of targets) {
@@ -414,6 +417,7 @@ export class BiliLivePollingService {
                 restartMessage = await buildChangeMessage(
                     event,
                     this.roomStore,
+                    monitor?.uname,
                 );
             } catch (err) {
                 pluginState.logger.error(

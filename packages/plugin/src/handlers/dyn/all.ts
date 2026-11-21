@@ -76,7 +76,7 @@ export const dynAllOnHandler = async (
         event,
         [
             '已开启本会话的全量动态订阅',
-            `将推送 B 站账号关注列表的全部新动态 (每轮最多 20 条)`,
+            `将推送 B 站账号关注列表的全部新动态 (普通动态与视频/合集各至多 20 条)`,
             `已单独监听的主播 (${following} 个) 在本会话不再重复推送, 记录保留`,
             '发送 #bili dyn all off 关闭',
         ].join('\n'),
@@ -133,13 +133,17 @@ export const dynAllStatusHandler = async (
     ];
 
     if (enabled) {
-        // 截断的两种来源分开说: 翻页上限丢了动态, 会话上限只截断本会话的推送
+        // 两种上限分开说: 丢弃数可精确计数 (已取到但因每会话配额没推),
+        // 取流被页数上限截断的剩余量未知, 只由标记表达
+        const limitNotes: string[] = [];
+        if ((feed.lastDropped ?? 0) > 0) {
+            limitNotes.push('因每会话配额未推送');
+        }
+        if (feed.lastLimitReached) limitNotes.push('已达单轮上限');
         const limitNote =
-            (feed.lastDropped ?? 0) > 0
-                ? ' (超出单轮上限丢弃)'
-                : feed.lastLimitReached
-                  ? ' (已触及会话推送上限并截断)'
-                  : '';
+            limitNotes.length > 0
+                ? ` (${limitNotes.join(', ')})`
+                : '';
         lines.push(
             `会话推送状态: ${sessionEnabled ? '正常' : '已被禁用 (全量推送同样停止)'}`,
             `关注流基线: ${feed.baselineReady ? '已就绪' : '未就绪'}`,

@@ -167,6 +167,8 @@ export interface CollectionMonitorView {
     mid: string;
     /** UP 名称; 未知时为空串 (视图侧回落 mid) */
     uname: string;
+    /** UP 头像 URL; 记录里没有时为空串 (视图侧画灰色占位圆) */
+    avatar: string;
     kind: CollectionKind;
     listId: string;
     /** 添加时抓到的列表名 */
@@ -183,8 +185,22 @@ export interface FeedHealthView {
     lastUpdateNum: number | null;
     /** 上次实际推送条数 */
     lastPushed: number | null;
-    /** 上次因单轮上限 (翻页上限 / 每会话上限) 丢弃的条数 */
+    /**
+     * 上次已取到但因每会话配额未推送的条数 (可精确计数)
+     *
+     * 取流被页数上限截断的条数不在此列 —— 那个量未知, 只由
+     * `lastLimitReached` 的「已达单轮上限」标记表达。
+     */
     lastDropped: number | null;
+    /**
+     * 上次因合集归属让位 (稿件已由受监听的合集/系列负责, 该会话不从
+     * 动态侧收到) 的目标数; 同一动态对多个会话让位会累加多次,
+     * `null` 表示还没跑过一轮
+     *
+     * 该计数属于关注流维度: 逐主播轮次命中归属时也会累加, 但不在状态页
+     * 展示; 下一轮关注流检测开始时清零。
+     */
+    lastOwnershipSkipped: number | null;
     /** 上次是否触到单轮上限 (状态页要显式记「已达单轮上限」) */
     lastLimitReached: boolean;
     /** 基线是否已建立 */

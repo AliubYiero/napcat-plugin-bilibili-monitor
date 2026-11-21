@@ -11,7 +11,7 @@
  * 3. 噪音字段真填而非断言。类型新增必填字段时工厂立刻编译失败,
  *    这正是想要的信号——用 `as` 收口会把这层保护静默掉。
  *
- * 解析实际读取的字段只有 module_author.name / pub_ts、
+ * 解析实际读取的字段只有 module_author.name / mid / pub_ts、
  * module_dynamic.desc / major 与 orig, 其余皆为满足类型的噪音。
  */
 import type {
@@ -42,6 +42,13 @@ export interface DynOverrides {
     type?: string;
     /** 作者名 (module_author.name) */
     author?: string;
+    /** 作者 mid (module_author.mid), 缺省取噪音值 0 */
+    authorMid?: number | string;
+    /**
+     * 作者 id 的数值写法 (module_author.mid), 与 authorMid 同义;
+     * 票 04 的 UGC_SEASON 用例借它表达「这里的 mid 实际是稿件 aid」
+     */
+    mid?: number;
     /** 发布时间戳, 秒 (module_author.pub_ts) */
     pubTs?: number;
     /** 正文 (module_dynamic.desc) */
@@ -88,6 +95,7 @@ export function makeDynamic(o: DynOverrides = {}): BiliDynamic {
             module_author: {
                 ...NOISE_AUTHOR,
                 name: o.author ?? '',
+                mid: o.authorMid ?? o.mid ?? NOISE_AUTHOR.mid,
                 pub_ts: String(o.pubTs ?? 0),
                 pub_action: o.pubAction ?? '',
             },

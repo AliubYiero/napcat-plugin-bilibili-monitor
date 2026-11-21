@@ -1,6 +1,6 @@
 # Bilibili 监测者
 
-一个 NapCat 插件，监听 Bilibili 直播间状态与主播动态并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为卡片图片（HTML + CSS 片段经外部渲染插件截图，失败时回退纯文本）。
+一个 NapCat 插件，监听 Bilibili 直播间状态、主播动态与 UP 的合集/系列新投稿并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为卡片图片（HTML + CSS 片段经外部渲染插件截图，失败时回退纯文本）。
 
 ## 功能
 
@@ -13,13 +13,14 @@
   - `offline_title_changed` / `offline_area_changed` 未直播时修改标题/分区（独立推送类型，可单独关闭）
 - **动态监听（双模式）**：轮询监听主播的动态，支持图文/转发/视频/转发视频/文章/直播开播等动态类型解析；表情包以图片内嵌文本原位置替换。两种模式各有取舍，见[动态监听模式](#动态监听模式)
 - **全量动态订阅**：以会话为单位订阅插件账号的整个关注列表，任何关注对象的新动态都推给该会话（超管指令 `#bili dyn all on`，仅关注流模式下可用）
+- **合集监听**：监听指定 UP 的系列或合集（投稿列表），发现新稿件即以动态卡片推送到会话；首次添加只建立监听基线，不补推历史稿件。轮询复用动态监听的检测间隔，需要先登录 B 站
 - **同接数监听**：采集开播期间的同接数快照（时间加权平均），支持输出同接变化图表
-- **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听；原生配置面板展示登录状态
+- **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听与合集监听；原生配置面板展示登录状态
 - **卡片推送**：直播/动态变化以图片卡片形式推送（把 HTML + CSS 片段交给外部渲染插件截图），封面右上角带直播/未直播状态角标，时间显示为事件发生时间（开播推送为开播时间）；渲染失败自动回退纯文本
 - **开播 @ 提醒**：可按主播订阅开播 @ 提醒（`live mention`），也可为整个群开启开播 @全体成员（`live mention all`）
-- **监听上限管理**：每个会话有监听主播数量上限（直播/同接/动态独立计数），超级管理员可查看/调整
+- **监听上限管理**：每个会话有监听数量上限（直播/同接/动态/合集独立计数），超级管理员可查看/调整
 - **推送类型可配置**：配置面板中按类型勾选需要推送的变化
-- **WebUI**：内置三个页面（状态与配置 / 会话管理 / 帮助文档），会话管理页可批量启停群与好友的推送
+- **WebUI**：内置四个页面（仪表盘 / 监听状态 / 会话管理 / 帮助文档），监听状态页展示直播、动态、合集三类监听与轮询健康，会话管理页可批量启停群与好友的推送
 
 ## 指令
 
@@ -65,13 +66,35 @@
 
 ### 全量动态订阅（仅超级管理员）
 
-仅在配置项「动态监听模式」选择**关注流监听（V2）**时有效。开关是**会话级**的：开启后该会话接收插件 B 站账号关注列表里**所有**对象的新动态（包括从未 `dyn add` 过的主播），并暂时跳过该会话原有的逐主播推送（监听记录与 B 站关注关系保留，关闭后恢复）。
+仅在配置项「动态监听模式」选择**关注流监听（V2）**时有效。开关是**会话级**的：开启后该会话接收插件 B 站账号关注列表里**所有**对象的新动态（包括从未 `dyn add` 过的主播），并暂时跳过该会话原有的逐主播推送（监听记录与 B 站关注关系保留，关闭后恢复）。每会话每轮有两条独立配额：普通动态 20 条、视频与合集动态 20 条，各自按发布时间取最新的，合计至多 40 条；超出配额的条目逐条写日志，状态页的「关注流」块与 `#bili dyn all` 显示丢弃数与「已达单轮上限」。
 
 | 指令 | 说明 |
 |------|------|
 | `#bili dyn all` | 查看当前模式与本会话的全量订阅状态 |
 | `#bili dyn all on` | 开启本会话的全量动态订阅 |
 | `#bili dyn all off` | 关闭本会话的全量动态订阅 |
+
+### 合集监听
+
+监听某个 UP 的系列或合集（两者统称投稿列表）的新稿件，推送到本会话。首次添加只建立监听基线，之前的稿件不补推。
+
+| 指令 | 说明 |
+|------|------|
+| `#bili collection add <系列/合集链接>` | 添加合集监听并推送到当前会话（仅管理员） |
+| `#bili collection add <uid> <列表id>` | 按 UP 的 uid 与列表 id 添加，类型自动识别（仅管理员） |
+| `#bili collection add <uid> <列表id> <series\|season>` | 显式指定列表类型，`series` 为系列、`season` 为合集（仅管理员） |
+| `#bili collection remove <列表id> [series\|season]` | 取消当前会话对某个列表的监听（仅管理员）；同一 id 同时命中系列与合集时需补类型 |
+| `#bili collection list` | 查看当前会话监听的列表、UP 与最近检查时间 |
+| `#bili collection max` | 查看当前会话的合集监听上限（群管理员也可用） |
+| `#bili collection max <监听数>` | 设置当前群的合集监听上限（群聊，超管） |
+| `#bili collection max <监听数> <group\|private> <id>` | 修改指定会话的合集监听上限（私聊，超管） |
+| `#bili collection help` | 查看合集监听指令帮助（与动态监听共用帮助面板） |
+
+三种添加形态都要求先登录 B 站（`#bili user login`），未登录时直接返回登录提示。链接支持 B 站空间页的列表地址：新版统一入口 `space.bilibili.com/{mid}/lists/{id}`（可带 `?type=series|season` 指定类型）、系列页 `/channel/seriesdetail?sid=`、合集页 `/channel/collectiondetail?sid=`，以及 `www.bilibili.com/medialist/play/{mid}?sid={id}`（无类型信息，添加时自动探测）；列表 id 除 `sid` 外也认 `series_id` 与 `season_id` 参数。也可以直接给 UP 的 uid 与列表 id。
+
+合集监听与动态监听共用检测间隔：逐主播模式取 `dynPollIntervalSeconds`，关注流模式取 `dynFeedCheckIntervalSeconds`。未登录或 Cookie 失效时整轮跳过；单个列表连续失败 3 次后进入指数冷却（2 分钟起，封顶 30 分钟），其它列表照常检查。
+
+新稿件按动态卡片推送（受 `dynCard` 开关控制，作者位为 UP 名与头像），与视频动态共用按会话去重：稿件落在受监听的列表里时，只由合集侧推给监听了该列表的会话。默认上限为群聊 1、私聊 0（超管本人私聊无上限），可设置范围为 0~50。
 
 ### 账号管理（仅私聊，超级管理员）
 
@@ -82,7 +105,7 @@
 | `#bili user status` | 查询当前登录状态 |
 | `#bili user help` | 查看账号管理指令帮助 |
 
-### 监听上限（`live` / `online` / `dyn` 三套形态一致）
+### 监听上限（`live` / `online` / `dyn` / `collection` 四套形态一致）
 
 超级管理员在配置项 `adminUsers` 中配置（WebUI 为标签输入，运行期为数组）。`live max`：
 
@@ -98,11 +121,13 @@
 
 | | 逐主播监听（V1，默认） | 关注流监听（V2） |
 |---|---|---|
-| 发现方式 | 每个主播各发一次空间动态请求 | 先探测关注列表的更新数量，有更新才批量拉取 |
-| 请求开销 | 随监听人数线性增长（每人 1 次） | 每轮 1 次探测，有更新才追加拉取（最多 5 页） |
+| 发现方式 | 每个主播各发一次空间动态请求 | 每轮取一次关注流，按插件记下的已推动态 id 判新：id 没推过才算新 |
+| 请求开销 | 随监听人数线性增长（每人 1 次） | 首页必取，仅当这页还有没推过的 id 才续翻，最多 5 页；没有新动态的轮次只有 1 次请求 |
 | 可用的检测频率 | 受人数限制，默认 300 秒 | 可很高频，默认 60 秒（最小 5 秒） |
 | 对 B 站账号的影响 | 无 | `dyn add` 会把主播关注到当前登录的账号，并放进 `Monitor` 分组 |
 | 全量动态订阅 | 不支持 | 支持 |
+
+关注流接口顺带返回的更新数量只用于状态页展示，不参与「取几条」或「有没有新动态」的判断：判新只看动态 id 有没有被插件推过。
 
 ### 关注归属与自动取关
 
@@ -117,7 +142,7 @@ V2 需要「关注」与「读流」是同一个账号，因此插件会改动�
 
 ### 切换时发生什么
 
-模式切换只写入配置，真正的对账在下一轮轮询里幂等执行：切到 V2 时创建 `Monitor` 分组、逐个确保关注并入组、取一次关注流基线（首次对账成功会私聊超级管理员说明代价）；切回 V1 时清空基线、保留关注归属标记——标记描述的是「这条关注边是谁建的」，与当前模式无关，清掉它会让 `dyn remove` 再也无法回收插件建立的关注边。切到 V2 会清空动态缓存，避免把页尾的旧动态误判成新动态重推（代价是切回后每个主播静默一轮）；反向切回同样清空缓存。基线保存在数据目录的 `bilibiliDynRuntimeData.json`，并绑定账号 UID，换号后自动作废重建。对账失败的主播按 uid 隔离并进入 5 分钟退避窗口，窗口内跳过、其它主播照常推送。
+模式切换只写入配置，真正的对账在下一轮轮询里幂等执行：切到 V2 时创建 `Monitor` 分组、逐个确保关注并入组、取一次关注流基线（首次对账成功会私聊超级管理员说明代价）；切回 V1 时清空基线、保留关注归属标记——标记描述的是「这条关注边是谁建的」，与当前模式无关，清掉它会让 `dyn remove` 再也无法回收插件建立的关注边。首次进入 V2 与切回 V1 都会清空两套判重记录：逐主播模式的 id 缓存与关注流模式的已推 id 集合。两边判新都靠「记下来的 id」，模式之间的记录不兼容，残留会让新模式的动态被误判成已推过而静默丢弃；代价是清空后首轮没有判重基准——切到 V2 后首轮只登记不推送、静默一个检测间隔，切回 V1 后每个主播静默一轮。基线保存在数据目录的 `bilibiliDynRuntimeData.json`，并绑定账号 UID，换号后自动作废重建。对账失败的主播按 uid 隔离并进入 5 分钟退避窗口，窗口内跳过、其它主播照常推送。
 
 ## 配置
 
@@ -138,7 +163,7 @@ V2 需要「关注」与「读流」是同一个账号，因此插件会改动�
 
 > 插件级全局启停由 NapCat 宿主负责（配置中不含 `enabled`）。群/好友级的启停与「全量动态订阅」开关是**会话级配置**，存储在数据目录的 `bilibiliSessionConfig.json`，不写进配置文件，默认开启（全量订阅默认关闭）。
 
-配置可在 NapCat 原生插件配置面板或插件自带的 WebUI「状态」页中修改。
+配置可在 NapCat 原生插件配置面板或插件自带的 WebUI「仪表盘」页中修改。
 
 ## 项目结构
 
@@ -155,6 +180,7 @@ napcat-plugin-bilibili-monitor/
 │   │   │   ├── api/                       # B 站 HTTP 封装（baseRequest / authRequest + 动态流、关注关系等接口）
 │   │   │   ├── handlers/                  # 接收层 / 注册表 / 分发层 / 各模块 handler
 │   │   │   ├── services/                  # 轮询、解析、推送卡片、登录、会话配置、WebUI API
+│   │   │   │   ├── collection/            # 合集监听（系列/合集新稿检测、归属让位、推送）
 │   │   │   │   ├── dyn/                   # 动态监听（逐主播 / 关注流双模式、关注归属、分发）
 │   │   │   │   └── health/                # 轮询与渲染的健康快照
 │   │   │   ├── store/                     # 持久化（BaseStore / BaseRecordStore + 各数据文件）
@@ -201,7 +227,7 @@ pnpm build          # 构建 WebUI + 插件后端（输出 packages/plugin/dist�
 pnpm dev:webui      # WebUI 前端开发服务器（实时预览）
 pnpm help:generate  # 重建帮助产物（图片 / 文本 / 结构化数据，产物入库）
 pnpm render:preview # 生图预览：卡片/图表样本矩阵渲染到 .scratch/render-preview/（不连 NapCat）
-pnpm render:preview:dyn # 动态卡片生图预览（首次联网抓快照，--refresh 重抓）
+pnpm render:preview:dyn # 动态与合集卡片生图预览（含一条合集稿件样本；首次联网抓快照，--refresh 重抓）
 
 pnpm lint           # biome check（含格式化检查）
 pnpm check          # typecheck + test（提 PR / 发版前的判定命令）
@@ -247,7 +273,7 @@ graph TD
     Handler --> Dispatch["instructionDispatch (分发层)<br/>权限 / 作用域校验"]
     Dispatch --> Exec["handlers/&lt;模块&gt; (执行层)"]
     Exec --> Service["services<br/>监听数据业务逻辑"]
-    Entry --> Polling["services/*/pollingService<br/>直播 / 动态轮询"]
+    Entry --> Polling["services/*/pollingService<br/>直播 / 动态 / 合集轮询"]
     Polling --> Service
     Service --> Store["store<br/>持久化"]
     Polling --> Push["pushCardService / pushService<br/>卡片片段生成与推送"]
@@ -265,7 +291,8 @@ graph TD
 | 指令三层链路 | `packages/plugin/src/handlers/` | 接收层 → 注册表（装配）→ 分发层（统一校验）→ handler |
 | 变化检测 | `packages/plugin/src/store/biliLiveRoomStore.ts` | 轮询比对直播间状态，产出 `ChangeType` 事件 |
 | 动态解析 | `packages/plugin/src/services/dyn/parserService.ts` | 纯函数模块，解析各类动态为渲染所需结构 |
-| 动态监听模式 | `packages/plugin/src/services/dyn/pollingService.ts` | 按模式分派：逐主播拉取（`fetchUidDynamicService`）/ 关注流探测（`feedService`） |
+| 动态监听模式 | `packages/plugin/src/services/dyn/pollingService.ts` | 按模式分派：逐主播拉取（`fetchUidDynamicService`）/ 关注流检测（`feedService`：拉流、按已推 id 集合判新、分发） |
+| 视频归属与去重 | `packages/plugin/src/services/collection/ownershipService.ts`、`packages/plugin/src/services/videoDedupe.ts` | 稿件落在受监听的合集/系列里时动态侧让位，只由合集侧推给该会话；同一条视频按会话去重 |
 | 关注归属对账 | `packages/plugin/src/services/dyn/followService.ts` | `Monitor` 分组维护、关注/取关、模式切换的幂等对账 |
 | 推送渲染 | `packages/plugin/src/services/fragmentRenderService.ts` | 只产出 HTML + CSS 片段交宿主截图，失败回退纯文本 |
 | 帮助产物 | `packages/plugin/scripts/generateHelp/` | cmds 权威源 → 图片 / 文本 / 结构化数据，`GET /help` 原样返回 |
@@ -274,13 +301,14 @@ graph TD
 
 ## WebUI 页面
 
-插件自带的 WebUI（`插件 ID` 对应的拓展页面）包含三个页面：
+插件自带的 WebUI（`插件 ID` 对应的拓展页面）包含四个页面：
 
 | 页面 | 说明 | 主要接口 |
 |------|------|----------|
-| 状态 | 运行状态、统计、配置表单（由 shared FIELDS 派生） | `GET /status`、`GET/POST /config` |
-| 会话 | 群与好友列表、逐个/批量启停推送 | `GET /sessions`、`POST /sessions/:type/:id/config`、`POST /sessions/bulk-config` |
-| 帮助 | 全部指令面板（含搜索与分页签） | `GET /help` |
+| 仪表盘 | 运行状态、统计、配置表单（由 shared FIELDS 派生） | `GET /status`、`GET/POST /config` |
+| 监听状态 | 直播、动态、合集三类监听列表与上限，顶部健康条（轮询状态、失败原因、关注流详情） | `GET /monitors/live`、`GET /monitors/dyn`、`GET /monitors/collection`、`GET /monitors/limits`、`GET /monitors/health` |
+| 会话管理 | 群与好友列表、逐个/批量启停推送 | `GET /sessions`、`POST /sessions/:type/:id/config`、`POST /sessions/bulk-config` |
+| 帮助文档 | 全部指令面板（含搜索与分页签） | `GET /help` |
 
 登录 B 站账号不在 WebUI 中提供，仍通过私聊指令 `#bili user login` 完成。
 
@@ -296,6 +324,17 @@ git push origin v1.2.0
 `.github/workflows/release.yml` 会依次执行 `pnpm check`、`pnpm build`，打包 `index.mjs` / `package.json` / `webui/` / `assets/` 为 zip 并校验缺件（缺 `assets/` 会导致帮助静默降级为文本，因此在发布前直接失败）。`.github/workflows/ci.yml` 在每次 push / PR 上执行 lint + check + build。版本号在 `packages/plugin/package.json` 维护。
 
 ## 更新记录
+
+### 1.3.0
+
+- 新增**合集监听**：监听指定 UP 的系列或合集，新稿件以动态卡片推送到会话；首次添加只建立基线，不补推历史稿件。轮询复用动态监听的检测间隔，需先登录 B 站，详见[合集监听](#合集监听)
+- 关注流监听（V2）改为按「推过的动态 id」判新：不再依据 B 站返回的更新数量取前几条，已推过的动态不会重推；没有新动态的轮次只发一次请求
+- 全量动态订阅把每会话每轮的上限拆成两条独立配额（普通动态 20 条、视频与合集动态 20 条），两类内容不再互相挤占，合集稿件也不会被普通动态挤出推送窗口；超出配额的条目逐条写日志，状态页与 `#bili dyn all` 显示丢弃数
+- 视频动态与合集监听之间加了归属判定：稿件落在受监听的合集/系列里时，只由合集侧推给监听了该列表的会话，同一会话不会收到两条；代价是这些会话在合集轮询停摆期间收不到该条
+- 合集监听的卡片与 WebUI 列表显示 UP 头像和名字：加监听时抓取一次随记录保存，旧记录在下一轮检查时补抓；指令返回的文本列表不带头像
+- 直播推送拿不到 UP 名时改用监听记录里的名字，最后回退到 uid；卡片首行与纯文本回退走同一条回退链
+- WebUI：健康条在关注流模式下多出「关注流」一块，详情含每会话配额丢弃数、单轮上限与因合集归属让位的条数；监听状态页的合集列表显示头像
+- 文档：新增 [ADR 0019](docs/adr/0019-dyn-novelty-ownership-and-dedupe.md)，记录判新口径、双配额、视频归属与去重规则
 
 ### 1.2.0
 
