@@ -50,7 +50,9 @@ import { pushDynToTargets } from '../../../src/services/dyn/pushService';
 import { healthSnapshot } from '../../../src/services/health/healthSnapshot';
 import {
     hasVideoPushed,
+    rememberVideoPushed,
     resetVideoDedupe,
+    sessionKeyOf,
 } from '../../../src/services/videoDedupe';
 import { BiliCollectionMonitorStore } from '../../../src/store/biliCollectionMonitorStore';
 import type { BiliDynamicMonitorToInfo } from '../../../src/store/biliDynMonitorStore';
@@ -191,7 +193,12 @@ describe('命中归属时整条不推 (D18b)', () => {
             expect.stringContaining(BVID),
         );
         // 让位给合集侧, 去重表也不能被动态侧抢先登记
-        expect(hasVideoPushed(UP_MID, BVID)).toBe(false);
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '100'), BVID),
+        ).toBe(false);
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '200'), BVID),
+        ).toBe(false);
     });
 
     it('系列枚举命中时同样让位', async () => {
@@ -247,7 +254,13 @@ describe('未命中照常推送', () => {
         expect(healthSnapshot.getFeedHealth().lastDedupSkipped).toBe(
             0,
         );
-        expect(hasVideoPushed(UP_MID, BVID)).toBe(true);
+        // 逐目标登记: 两个会话各记一条
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '100'), BVID),
+        ).toBe(true);
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '200'), BVID),
+        ).toBe(true);
     });
 
     it('稿件属于别的 (未受监听) 合集时照常推送', async () => {
@@ -279,5 +292,50 @@ describe('未命中照常推送', () => {
 
         expect(sendReplyByToInfo).toHaveBeenCalledTimes(2);
         expect(api_getVideoInfo).not.toHaveBeenCalled();
+    });
+});
+
+describe('逐会话去重 (D17 / D18)', () => {
+    it('同一会话已推过的稿件不再发送, 其它会话照常收到', async () => {
+        // 会话 100 已由另一侧 (合集推送) 登记过这张稿件
+        rememberVideoPushed(sessionKeyOf('group', '100'), BVID);
+
+        await pushDynToTargets(videoDyn(), UP_MID, TARGETS);
+
+        expect(sendReplyByToInfo).toHaveBeenCalledTimes(1);
+        const sentTo = vi
+            .mocked(sendReplyByToInfo)
+            .mock.calls.map(([, target]) => target);
+        expect(sentTo).toEqual([{ id: '200', type: 'group' }]);
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '200'), BVID),
+        ).toBe(true);
+        // 跳过时留一条含 bvid 的 debug, 便于回溯
+        expect(fakeLogger.debug).toHaveBeenCalledWith(
+            expect.stringContaining(BVID),
+        );
+    });
+
+    it('合集类动态登记在会话键下, 不记到 aid 上', async () => {
+        await pushDynToTargets(seasonDyn(), AID, [TARGETS[0]]);
+
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '100'), BVID),
+        ).toBe(true);
+        // 旧实现按 hostUid (这里是 aid) 登记, 与合集侧永远撞不上
+        expect(hasVideoPushed(AID, BVID)).toBe(false);
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '200'), BVID),
+        ).toBe(false);
+    });
+
+    it('发送失败的目标不登记, 下次仍会尝试', async () => {
+        vi.mocked(sendReplyByToInfo).mockResolvedValue(false);
+
+        await pushDynToTargets(videoDyn(), UP_MID, [TARGETS[0]]);
+
+        expect(
+            hasVideoPushed(sessionKeyOf('group', '100'), BVID),
+        ).toBe(false);
     });
 });

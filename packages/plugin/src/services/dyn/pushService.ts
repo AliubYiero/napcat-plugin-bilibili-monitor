@@ -11,6 +11,8 @@
  *   (由直播推送负责)，否则复用 buildChangeMessage 开播卡片
  * - 视频/合集类动态: 推送前先做归属判定 (D18b), 稿件落在受监听的
  *   合集/系列里时整条让位给合集侧, 一个目标都不推
+ * - 视频/合集类动态逐目标去重 (D17 / D18): 目标循环内先查该会话是否已
+ *   推过该 bvid, 已推则跳过; 发送成功后才登记
  */
 
 import type {
@@ -35,7 +37,12 @@ import {
 } from '../collection/ownershipService';
 import { healthSnapshot } from '../health/healthSnapshot';
 import { buildChangeMessage } from '../live/pushCardService';
-import { extractBvid, rememberVideoPushed } from '../videoDedupe';
+import {
+    extractBvid,
+    hasVideoPushed,
+    rememberVideoPushed,
+    sessionKeyOf,
+} from '../videoDedupe';
 import { buildDynCardModel, type DynCardModel } from './dynCardModel';
 import { renderDynCard } from './dynCardService';
 import type { ParsedDyn } from './parserService';
@@ -317,6 +324,15 @@ export async function pushDynToTargets(
         (await resolveDynOwnership(dyn, hostUid));
     if (ownership.owned) return;
 
+    // 视频/合集类动态才进逐会话去重 (D17 / D18); 其它类型 bvid 恒为空。
+    // UGC_SEASON 的 `module_author.mid` 是稿件 aid 而非 UP 的 mid, 旧实现
+    // 按 hostUid 分组时动态侧记在 aid 下、合集侧记在真实 mid 下, 两侧的键
+    // 永远撞不上, 去重等于失效 —— 按会话键后两侧才共享同一组记录。
+    const bvid =
+        dyn.kind === 'video' || dyn.kind === 'ugc_season'
+            ? extractBvid(dyn.jumpUrl)
+            : '';
+
     // 卡片只渲染一次, 所有目标复用; LIVE_RCMD 用到时才渲染 (多数情况走直播卡)
     let delivered: OB11PostSendMsg['message'][] | null =
         dyn.kind === 'live'
@@ -329,10 +345,16 @@ export async function pushDynToTargets(
         return delivered;
     };
 
-    let sentAny = false;
-
     for (const toInfo of targets) {
+        const sessionKey = sessionKeyOf(toInfo.type, toInfo.id);
         try {
+            // 该会话已推过这张稿件 → 跳过, 其它会话照常收到
+            if (bvid && hasVideoPushed(sessionKey, bvid)) {
+                pluginState.logger.debug(
+                    `目标 ${sessionKey} 已推送过稿件 ${bvid}, 跳过`,
+                );
+                continue;
+            }
             if (
                 dyn.kind === 'live' &&
                 isLiveMonitored(hostUid, toInfo)
@@ -352,18 +374,23 @@ export async function pushDynToTargets(
                         toInfo,
                         message,
                     );
-                    sentAny = true;
                     continue;
                 }
             }
 
+            let deliveredToTarget = false;
             for (const message of await getDelivered()) {
-                await sendReplyByToInfo(
+                const ok = await sendReplyByToInfo(
                     pluginState.ctx,
                     toInfo,
                     message,
                 );
-                sentAny = true;
+                if (ok) deliveredToTarget = true;
+            }
+            // 与合集推送共享同一张表: 发送成功才登记, 提前登记会让另一侧
+            // 在该目标失败后彻底收不到 (D18)
+            if (bvid && deliveredToTarget) {
+                rememberVideoPushed(sessionKey, bvid);
             }
         } catch (err) {
             pluginState.logger.error(
@@ -371,15 +398,6 @@ export async function pushDynToTargets(
                 err,
             );
         }
-    }
-
-    // 与合集推送共享去重表: 真发出去了才登记, 否则会吞掉合集侧本该推的那条 (D11)
-    if (
-        sentAny &&
-        (dyn.kind === 'video' || dyn.kind === 'ugc_season')
-    ) {
-        const bvid = extractBvid(dyn.jumpUrl);
-        if (bvid) rememberVideoPushed(hostUid, bvid);
     }
 }
 
