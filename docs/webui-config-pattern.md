@@ -124,7 +124,7 @@ export const DEFAULT_PAGE: PageId = 'status';
 
 ## 七、监听状态页
 
-`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面四个 tab: 直播 / 动态 / 合集 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014, 任务拆分见 `docs/monitors-page-plan.md`。
+`packages/webui/src/pages/MonitorsPage.tsx` 面向管理员运维, 页面 id `monitors`, order 15, 图标 `activity`。页面顶部是健康条, 下面四个 tab: 直播 / 动态 / 合集 / 上限。数据与写操作决策见 ADR 0012 / 0013 / 0014。
 
 ### 健康条
 

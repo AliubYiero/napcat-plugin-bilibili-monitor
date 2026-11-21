@@ -233,7 +233,7 @@ async function getAtAllQuota(
 
 要点:
 
-- 【必须】配额查询失败返回 `null` 而非抛错 (与四个发送函数同约定), 调用方按"不可发送"处理。**查询失败时不要盲目尝试发送**——这正是前置检查要规避的场景。
+- 【必须】配额查询失败返回 `null` 而非抛错 (与五个发送函数同约定), 调用方按"不可发送"处理。**查询失败时不要盲目尝试发送**——这正是前置检查要规避的场景。
 
 自包含的发送函数:
 
@@ -339,5 +339,5 @@ await sendGroupMessage( pluginState.ctx, groupId, [
 
 napcat-plugin-bilibili-monitor 项目:
 
-- 发送工具模块: `packages/plugin/src/utils/messageSend.ts` (四个发送函数 + 全部 `createXxxMessage` 工厂)。
+- 发送工具模块: `packages/plugin/src/utils/messageSend.ts` (五个发送函数 + 全部 `createXxxMessage` 工厂)。
 - @全体成员 能力与配额检查: `packages/plugin/src/core/atAll.ts` (`canAtAll` 等), 业务侧 (开播 @全体成员 推送) 复用同一判定。

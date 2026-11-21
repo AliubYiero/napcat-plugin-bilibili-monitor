@@ -46,5 +46,4 @@ WebUI 页面走无鉴权路由 (`getNoAuth` / `postNoAuth` / `deleteNoAuth`), �
 - 现有指令 service 与 WebUI 静默 service 会有少量校验逻辑重复; 禁止把静默分支
   塞回指令 service 的发送路径, 也禁止 WebUI 直接调用会发消息的指令 service。
 - 会话启用开关仍只门控指令响应, 不门控推送 (见 ADR 0006 与 `CONTEXT.md`)。
-- 相关范式: `webui-config-pattern.md` (监听状态页与端点)、`docs/monitors-page-plan.md`
-  (任务拆分)。
+- 相关范式: `webui-config-pattern.md` (监听状态页与端点)。

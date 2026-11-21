@@ -1,6 +1,6 @@
 # Bilibili 监测者
 
-一个 NapCat 插件，监听 Bilibili 直播间状态与主播动态并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为卡片图片（HTML + CSS 片段经外部渲染插件截图，失败时回退纯文本）。
+一个 NapCat 插件，监听 Bilibili 直播间状态、主播动态与 UP 的合集/系列新投稿并推送到指定会话：开播/下播、直播中与未直播时的标题/分区变化、动态发布（含图文/转发/视频/文章/表情包等类型），推送内容为卡片图片（HTML + CSS 片段经外部渲染插件截图，失败时回退纯文本）。
 
 ## 功能
 
@@ -13,8 +13,9 @@
   - `offline_title_changed` / `offline_area_changed` 未直播时修改标题/分区（独立推送类型，可单独关闭）
 - **动态监听（双模式）**：轮询监听主播的动态，支持图文/转发/视频/转发视频/文章/直播开播等动态类型解析；表情包以图片内嵌文本原位置替换。两种模式各有取舍，见[动态监听模式](#动态监听模式)
 - **全量动态订阅**：以会话为单位订阅插件账号的整个关注列表，任何关注对象的新动态都推给该会话（超管指令 `#bili dyn all on`，仅关注流模式下可用）
+- **合集监听**：监听指定 UP 的系列或合集（投稿列表），发现新稿件即以动态卡片推送到会话；首次添加只建立监听基线，不补推历史稿件。轮询复用动态监听的检测间隔，需要先登录 B 站
 - **同接数监听**：采集开播期间的同接数快照（时间加权平均），支持输出同接变化图表
-- **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听；原生配置面板展示登录状态
+- **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听与合集监听；原生配置面板展示登录状态
 - **卡片推送**：直播/动态变化以图片卡片形式推送（把 HTML + CSS 片段交给外部渲染插件截图），封面右上角带直播/未直播状态角标，时间显示为事件发生时间（开播推送为开播时间）；渲染失败自动回退纯文本
 - **开播 @ 提醒**：可按主播订阅开播 @ 提醒（`live mention`），也可为整个群开启开播 @全体成员（`live mention all`）
 - **监听上限管理**：每个会话有监听数量上限（直播/同接/动态/合集独立计数），超级管理员可查看/调整
@@ -73,6 +74,28 @@
 | `#bili dyn all on` | 开启本会话的全量动态订阅 |
 | `#bili dyn all off` | 关闭本会话的全量动态订阅 |
 
+### 合集监听
+
+监听某个 UP 的系列或合集（两者统称投稿列表）的新稿件，推送到本会话。首次添加只建立监听基线，之前的稿件不补推。
+
+| 指令 | 说明 |
+|------|------|
+| `#bili collection add <系列/合集链接>` | 添加合集监听并推送到当前会话（仅管理员） |
+| `#bili collection add <uid> <列表id>` | 按 UP 的 uid 与列表 id 添加，类型自动识别（仅管理员） |
+| `#bili collection add <uid> <列表id> <series\|season>` | 显式指定列表类型，`series` 为系列、`season` 为合集（仅管理员） |
+| `#bili collection remove <列表id> [series\|season]` | 取消当前会话对某个列表的监听（仅管理员）；同一 id 同时命中系列与合集时需补类型 |
+| `#bili collection list` | 查看当前会话监听的列表、UP 与最近检查时间 |
+| `#bili collection max` | 查看当前会话的合集监听上限（群管理员也可用） |
+| `#bili collection max <监听数>` | 设置当前群的合集监听上限（群聊，超管） |
+| `#bili collection max <监听数> <group\|private> <id>` | 修改指定会话的合集监听上限（私聊，超管） |
+| `#bili collection help` | 查看合集监听指令帮助（与动态监听共用帮助面板） |
+
+三种添加形态都要求先登录 B 站（`#bili user login`），未登录时直接返回登录提示。链接支持 B 站空间页的列表地址：新版统一入口 `space.bilibili.com/{mid}/lists/{id}`（可带 `?type=series|season` 指定类型）、系列页 `/channel/seriesdetail?sid=`、合集页 `/channel/collectiondetail?sid=`，以及 `www.bilibili.com/medialist/play/{mid}?sid={id}`（无类型信息，添加时自动探测）；列表 id 除 `sid` 外也认 `series_id` 与 `season_id` 参数。也可以直接给 UP 的 uid 与列表 id。
+
+合集监听与动态监听共用检测间隔：逐主播模式取 `dynPollIntervalSeconds`，关注流模式取 `dynFeedCheckIntervalSeconds`。未登录或 Cookie 失效时整轮跳过；单个列表连续失败 3 次后进入指数冷却（2 分钟起，封顶 30 分钟），其它列表照常检查。
+
+新稿件按动态卡片推送（受 `dynCard` 开关控制，作者位为 UP 名与头像），与视频动态共用按会话去重：稿件落在受监听的列表里时，只由合集侧推给监听了该列表的会话。默认上限为群聊 1、私聊 0（超管本人私聊无上限），可设置范围为 0~50。
+
 ### 账号管理（仅私聊，超级管理员）
 
 | 指令 | 说明 |
@@ -82,7 +105,7 @@
 | `#bili user status` | 查询当前登录状态 |
 | `#bili user help` | 查看账号管理指令帮助 |
 
-### 监听上限（`live` / `online` / `dyn` 三套形态一致）
+### 监听上限（`live` / `online` / `dyn` / `collection` 四套形态一致）
 
 超级管理员在配置项 `adminUsers` 中配置（WebUI 为标签输入，运行期为数组）。`live max`：
 
@@ -157,6 +180,7 @@ napcat-plugin-bilibili-monitor/
 │   │   │   ├── api/                       # B 站 HTTP 封装（baseRequest / authRequest + 动态流、关注关系等接口）
 │   │   │   ├── handlers/                  # 接收层 / 注册表 / 分发层 / 各模块 handler
 │   │   │   ├── services/                  # 轮询、解析、推送卡片、登录、会话配置、WebUI API
+│   │   │   │   ├── collection/            # 合集监听（系列/合集新稿检测、归属让位、推送）
 │   │   │   │   ├── dyn/                   # 动态监听（逐主播 / 关注流双模式、关注归属、分发）
 │   │   │   │   └── health/                # 轮询与渲染的健康快照
 │   │   │   ├── store/                     # 持久化（BaseStore / BaseRecordStore + 各数据文件）
@@ -249,7 +273,7 @@ graph TD
     Handler --> Dispatch["instructionDispatch (分发层)<br/>权限 / 作用域校验"]
     Dispatch --> Exec["handlers/&lt;模块&gt; (执行层)"]
     Exec --> Service["services<br/>监听数据业务逻辑"]
-    Entry --> Polling["services/*/pollingService<br/>直播 / 动态轮询"]
+    Entry --> Polling["services/*/pollingService<br/>直播 / 动态 / 合集轮询"]
     Polling --> Service
     Service --> Store["store<br/>持久化"]
     Polling --> Push["pushCardService / pushService<br/>卡片片段生成与推送"]
@@ -303,6 +327,7 @@ git push origin v1.2.0
 
 ### 1.3.0
 
+- 新增**合集监听**：监听指定 UP 的系列或合集，新稿件以动态卡片推送到会话；首次添加只建立基线，不补推历史稿件。轮询复用动态监听的检测间隔，需先登录 B 站，详见[合集监听](#合集监听)
 - 关注流监听（V2）改为按「推过的动态 id」判新：不再依据 B 站返回的更新数量取前几条，已推过的动态不会重推；没有新动态的轮次只发一次请求
 - 全量动态订阅把每会话每轮的上限拆成两条独立配额（普通动态 20 条、视频与合集动态 20 条），两类内容不再互相挤占，合集稿件也不会被普通动态挤出推送窗口；超出配额的条目逐条写日志，状态页与 `#bili dyn all` 显示丢弃数
 - 视频动态与合集监听之间加了归属判定：稿件落在受监听的合集/系列里时，只由合集侧推给监听了该列表的会话，同一会话不会收到两条；代价是这些会话在合集轮询停摆期间收不到该条
