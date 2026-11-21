@@ -199,6 +199,8 @@ export function describeFeed(
     }
     const dropped = feed.lastDropped ?? 0;
     const pushed = feed.lastPushed ?? 0;
+    // 归属让位是「按设计静默」, 不是截断, 只作为可观测计数展示
+    const dedupSkipped = feed.lastDedupSkipped ?? 0;
     // 触到上限有两种, 别混成一句: 丢弃数是已取到但因每会话配额没推的条数
     // (可精确计数), 取流被页数上限截断的剩余量未知, 只由标记表达
     const truncated = dropped > 0 || feed.lastLimitReached;
@@ -212,6 +214,9 @@ export function describeFeed(
             ? `${summary}, ${limitNotes.join(', ')}`
             : `${summary} · 检测于 ${formatRelative(feed.lastCheckAt, now)}`,
     ];
+    if (dedupSkipped > 0) {
+        parts.push(`因合集归属让位 ${dedupSkipped} 条`);
+    }
     if (feed.lastReconcileAt !== null) {
         parts.push(
             `上次对账 ${formatRelative(feed.lastReconcileAt, now)}`,

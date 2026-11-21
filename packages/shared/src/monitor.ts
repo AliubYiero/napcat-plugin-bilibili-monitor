@@ -190,6 +190,11 @@ export interface FeedHealthView {
      * `lastLimitReached` 的「已达单轮上限」标记表达。
      */
     lastDropped: number | null;
+    /**
+     * 上次因合集归属让位 (稿件已由受监听的合集/系列负责, 动态侧整体
+     * 静默) 的条数; `null` 表示还没跑过一轮
+     */
+    lastDedupSkipped: number | null;
     /** 上次是否触到单轮上限 (状态页要显式记「已达单轮上限」) */
     lastLimitReached: boolean;
     /** 基线是否已建立 */

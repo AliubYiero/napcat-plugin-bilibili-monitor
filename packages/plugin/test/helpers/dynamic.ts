@@ -44,6 +44,11 @@ export interface DynOverrides {
     author?: string;
     /** 作者 mid (module_author.mid), 缺省取噪音值 0 */
     authorMid?: number | string;
+    /**
+     * 作者 id 的数值写法 (module_author.mid), 与 authorMid 同义;
+     * 票 04 的 UGC_SEASON 用例借它表达「这里的 mid 实际是稿件 aid」
+     */
+    mid?: number;
     /** 发布时间戳, 秒 (module_author.pub_ts) */
     pubTs?: number;
     /** 正文 (module_dynamic.desc) */
@@ -90,7 +95,7 @@ export function makeDynamic(o: DynOverrides = {}): BiliDynamic {
             module_author: {
                 ...NOISE_AUTHOR,
                 name: o.author ?? '',
-                mid: o.authorMid ?? NOISE_AUTHOR.mid,
+                mid: o.authorMid ?? o.mid ?? NOISE_AUTHOR.mid,
                 pub_ts: String(o.pubTs ?? 0),
                 pub_action: o.pubAction ?? '',
             },
