@@ -34,6 +34,12 @@ export interface BiliCollectionMonitorToInfo {
     type: 'private' | 'group';
 }
 
+/** UP 身份 (名字 + 头像), 写入记录时的入参 */
+export interface CollectionIdentity {
+    uname: string;
+    avatar: string;
+}
+
 /** 合集监听记录 */
 export interface BiliCollectionMonitor {
     /** UP 的 mid */
@@ -44,6 +50,13 @@ export interface BiliCollectionMonitor {
     listId: string;
     /** 添加时抓到的列表名 */
     name: string;
+    /**
+     * UP 名 (三态, 见 design D2): **键缺失** = 尚未抓取 (存量记录, 下轮检查
+     * 补抓); `''` = 抓过但没拿到 (不再重试); 有值 = 正常。
+     */
+    uname?: string;
+    /** UP 头像 URL; 三态语义同 {@link BiliCollectionMonitor.uname} */
+    avatar?: string;
     /** 推送目标列表 */
     to: BiliCollectionMonitorToInfo[];
     /**
@@ -101,6 +114,25 @@ function normalizeTo(value: unknown): BiliCollectionMonitorToInfo[] {
             typeof item.id === 'string' &&
             (item.type === 'group' || item.type === 'private'),
     );
+}
+
+/**
+ * 归一身份字段, 保持「键在不在」的语义
+ *
+ * 只有字符串才保留: 缺失 (旧记录) 与非字符串 (手改脏数据) 都不写键,
+ * 于是它们一律被识别为待补抓。空串是合法值, 必须原样保留。
+ */
+function normalizeIdentity(record: {
+    uname?: unknown;
+    avatar?: unknown;
+}): Pick<BiliCollectionMonitor, 'uname' | 'avatar'> {
+    const identity: Pick<BiliCollectionMonitor, 'uname' | 'avatar'> =
+        {};
+    if (typeof record.uname === 'string')
+        identity.uname = record.uname;
+    if (typeof record.avatar === 'string')
+        identity.avatar = record.avatar;
+    return identity;
 }
 
 export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor> {
@@ -161,6 +193,7 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
      *
      * @param name 列表名
      * @param baseline 已在别处建立好的监听基线
+     * @param identity UP 名字与头像; 缺省不写这两个键 (表示尚未抓取)
      * @returns 是否实际新增 (重复添加返回 false)
      */
     add(
@@ -168,6 +201,7 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
         name: string,
         toInfo: BiliCollectionMonitorToInfo,
         baseline: { lastSeenBvid: string | null; lastSeenAt: number },
+        identity?: CollectionIdentity,
     ): boolean {
         if (!key.mid || !key.listId) {
             throw new Error('mid and listId must be non-empty');
@@ -183,6 +217,12 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
                 kind: key.kind,
                 listId: key.listId,
                 name,
+                ...(identity
+                    ? {
+                          uname: identity.uname,
+                          avatar: identity.avatar,
+                      }
+                    : {}),
                 to: [toInfo],
                 lastSeenBvid: baseline.lastSeenBvid,
                 lastSeenAt: baseline.lastSeenAt,
@@ -193,6 +233,11 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
             return false;
         }
         existing.name = name || existing.name;
+        // 已有记录缺身份时顺带补上 (另一个会话刚抓到的结果)
+        if (identity && existing.uname === undefined) {
+            existing.uname = identity.uname;
+            existing.avatar = identity.avatar;
+        }
         existing.to.push(toInfo);
         this.saveToFile();
         return true;
@@ -217,6 +262,31 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
         }
         monitor.lastSeenBvid = baseline.lastSeenBvid;
         monitor.lastSeenAt = baseline.lastSeenAt;
+        this.saveToFile();
+        return true;
+    }
+
+    /**
+     * 写入 UP 身份 (名字 + 头像)
+     *
+     * 供存量记录补抓与加监听流程共用; 有变化才落盘。
+     *
+     * @returns 是否发生实际变化
+     */
+    updateIdentity(
+        key: CollectionListKey,
+        identity: CollectionIdentity,
+    ): boolean {
+        const monitor = this.find(key.mid, key.kind, key.listId);
+        if (!monitor) return false;
+        if (
+            monitor.uname === identity.uname &&
+            monitor.avatar === identity.avatar
+        ) {
+            return false;
+        }
+        monitor.uname = identity.uname;
+        monitor.avatar = identity.avatar;
         this.saveToFile();
         return true;
     }
@@ -277,6 +347,7 @@ export class BiliCollectionMonitorStore extends BaseStore<BiliCollectionMonitor>
                             typeof item.name === 'string'
                                 ? item.name
                                 : '',
+                        ...normalizeIdentity(item),
                         to,
                         lastSeenBvid: normalizeBaselineBvid(
                             item.lastSeenBvid,

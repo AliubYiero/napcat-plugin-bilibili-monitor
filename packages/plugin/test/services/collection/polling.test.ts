@@ -46,6 +46,15 @@ vi.mock('../../../src/api/collectionApi', () => ({
     api_getSeasonArchives: vi.fn(),
 }));
 
+// 存量记录在首轮检查时会补抓 UP 身份; 不 mock 就会真的去打 B 站接口,
+// 让「启动后立即检查」的时序用例等不到首批请求
+vi.mock('../../../src/api/getUserCard', () => ({
+    api_getUserCard: vi.fn(async () => ({
+        code: 0,
+        data: { mid: '690608693', name: '小栞', avatar: '' },
+    })),
+}));
+
 import {
     getCollectionHealth,
     resetCollectionHealth,

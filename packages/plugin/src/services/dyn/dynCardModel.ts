@@ -974,6 +974,8 @@ export interface ArchiveCardInput {
     uname: string;
     /** UP 的 uid (uname 缺失时的作者名兜底) */
     mid: string;
+    /** UP 头像 URL; 空串时作者位渲染占位圆 */
+    avatar: string;
 }
 
 /**
@@ -989,7 +991,7 @@ export function buildArchiveCardModel(
     const action = '投稿了视频';
     const author: DynCardAuthor = {
         name: input.uname || input.mid,
-        avatar: '',
+        avatar: normalizeImageUrl(input.avatar),
         isVip: false,
         nameColor: null,
         isSynthetic: false,

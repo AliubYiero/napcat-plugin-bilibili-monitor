@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+    buildArchiveCardModel,
     buildDynCardModel,
     DEFAULT_VIP_NAME_COLOR,
     DYN_CARD_MAX_IMAGES,
@@ -590,5 +591,57 @@ describe('normalizeImageUrl', () => {
 
     it('空串保持空串', () => {
         expect(normalizeImageUrl('')).toBe('');
+    });
+});
+
+describe('buildArchiveCardModel', () => {
+    const ARCHIVE = {
+        bvid: 'BV1xx411c7mD',
+        title: '猫猫争夺赛',
+        cover: 'https://i0.hdslb.com/a.jpg',
+        durationText: '12:34',
+        pubdate: PUB_TS,
+        view: 2333,
+        danmaku: 12,
+        uname: '鹿卡',
+        mid: '690608693',
+    };
+
+    it('作者位的头像取输入的头像', () => {
+        const card = buildArchiveCardModel({
+            ...ARCHIVE,
+            avatar: 'https://i0.hdslb.com/bfs/face/a.jpg',
+        });
+        expect(card.author.name).toBe('鹿卡');
+        expect(card.author.avatar).toBe(
+            'https://i0.hdslb.com/bfs/face/a.jpg',
+        );
+    });
+
+    it('没有头像时作者位为空串, 不退回其它字段', () => {
+        const card = buildArchiveCardModel({
+            ...ARCHIVE,
+            avatar: '',
+        });
+        expect(card.author.avatar).toBe('');
+    });
+
+    it('名称为空时作者位退回 mid', () => {
+        const card = buildArchiveCardModel({
+            ...ARCHIVE,
+            uname: '',
+            avatar: '',
+        });
+        expect(card.author.name).toBe('690608693');
+    });
+
+    it('头像协议相对时升到 https', () => {
+        const card = buildArchiveCardModel({
+            ...ARCHIVE,
+            avatar: '//i0.hdslb.com/bfs/face/a.jpg',
+        });
+        expect(card.author.avatar).toBe(
+            'https://i0.hdslb.com/bfs/face/a.jpg',
+        );
     });
 });

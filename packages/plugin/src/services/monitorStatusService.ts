@@ -29,7 +29,7 @@ import {
     MAX_COLLECTION_LIMIT,
     MIN_COLLECTION_LIMIT,
 } from './collection/limitService';
-import { resolveUname } from './collection/uname';
+import { resolveCollectionIdentity } from './collection/uname';
 import { getDynMonitorMode } from './dyn/dynMode';
 import {
     DEFAULT_GROUP_LIMIT as DYN_DEFAULT_GROUP,
@@ -167,10 +167,12 @@ export function getDynMonitors(): DynMonitorView[] {
 export function getCollectionMonitors(): CollectionMonitorView[] {
     return BiliCollectionMonitorStore.getInstance()
         .get()
-        .map(
-            (monitor): CollectionMonitorView => ({
+        .map((monitor): CollectionMonitorView => {
+            const identity = resolveCollectionIdentity(monitor);
+            return {
                 mid: monitor.mid,
-                uname: resolveUname(monitor.mid) || monitor.mid,
+                uname: identity.uname,
+                avatar: identity.avatar,
                 kind: monitor.kind,
                 listId: monitor.listId,
                 name: monitor.name || monitor.listId,
@@ -185,8 +187,8 @@ export function getCollectionMonitors(): CollectionMonitorView[] {
                         monitor.listId,
                     ),
                 ),
-            }),
-        )
+            };
+        })
         .sort((a, b) => {
             if (a.mid !== b.mid) return a.mid.localeCompare(b.mid);
             return a.name.localeCompare(b.name, 'zh-CN');

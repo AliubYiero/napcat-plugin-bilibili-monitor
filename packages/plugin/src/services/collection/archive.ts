@@ -61,14 +61,15 @@ export function buildArchiveMessageText(
 }
 
 /**
- * 稿件 + UP 名 → 卡片输入
+ * 稿件 + UP 身份 → 卡片输入
  *
- * 卡片作者位放 UP 名 (不标列表名), 见 design D20。
+ * 卡片作者位放 UP 名与头像 (不标列表名), 见 design D20。
  */
 export function toArchiveCardInput(
     archive: CollectionArchive,
     uname: string,
     mid: string,
+    avatar: string,
 ): ArchiveCardInput {
     return {
         bvid: archive.bvid,
@@ -80,5 +81,6 @@ export function toArchiveCardInput(
         danmaku: archive.danmaku,
         uname,
         mid,
+        avatar,
     };
 }
