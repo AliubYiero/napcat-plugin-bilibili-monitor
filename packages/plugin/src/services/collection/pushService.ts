@@ -29,10 +29,11 @@ export function buildArchiveCardMessages(
     archive: CollectionArchive,
     uname: string,
     mid: string,
+    avatar: string,
     imageBase64: string,
 ): OB11PostSendMsg['message'] {
     const card = buildArchiveCardModel(
-        toArchiveCardInput(archive, uname, mid),
+        toArchiveCardInput(archive, uname, mid, avatar),
     );
     const lines = [card.headline];
     const url = archiveUrl(archive.bvid);
@@ -52,11 +53,12 @@ async function buildArchiveDelivery(
     archive: CollectionArchive,
     uname: string,
     mid: string,
+    avatar: string,
 ): Promise<OB11PostSendMsg['message'] | null> {
     if (pluginState.config.dynCard === true) {
         try {
             const card = buildArchiveCardModel(
-                toArchiveCardInput(archive, uname, mid),
+                toArchiveCardInput(archive, uname, mid, avatar),
             );
             const image = await renderDynCard(card);
             if (image) {
@@ -64,6 +66,7 @@ async function buildArchiveDelivery(
                     archive,
                     uname,
                     mid,
+                    avatar,
                     image,
                 );
             }
@@ -88,6 +91,7 @@ export async function pushArchiveToTargets(
     archive: CollectionArchive,
     uname: string,
     mid: string,
+    avatar: string,
     targets: BiliCollectionMonitorToInfo[],
 ): Promise<number> {
     if (!claimVideoPush(mid, archive.bvid)) {
@@ -97,7 +101,12 @@ export async function pushArchiveToTargets(
         return 0;
     }
 
-    const message = await buildArchiveDelivery(archive, uname, mid);
+    const message = await buildArchiveDelivery(
+        archive,
+        uname,
+        mid,
+        avatar,
+    );
     if (!message) return 0;
 
     let sent = 0;

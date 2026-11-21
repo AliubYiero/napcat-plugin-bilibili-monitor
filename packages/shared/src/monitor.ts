@@ -167,6 +167,8 @@ export interface CollectionMonitorView {
     mid: string;
     /** UP 名称; 未知时为空串 (视图侧回落 mid) */
     uname: string;
+    /** UP 头像 URL; 记录里没有时为空串 (视图侧画灰色占位圆) */
+    avatar: string;
     kind: CollectionKind;
     listId: string;
     /** 添加时抓到的列表名 */

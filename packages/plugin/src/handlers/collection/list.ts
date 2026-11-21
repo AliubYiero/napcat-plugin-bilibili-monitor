@@ -10,7 +10,7 @@ import {
     collectionKey,
     getCollectionHealth,
 } from '../../services/collection/health';
-import { resolveUname } from '../../services/collection/uname';
+import { resolveCollectionIdentity } from '../../services/collection/uname';
 import { BiliCollectionMonitorStore } from '../../store/biliCollectionMonitorStore';
 import { formatTime } from '../../utils/format';
 import { sendReplyByToInfo } from '../../utils/messageSend';
@@ -38,7 +38,7 @@ export const listCollectionHandler = async (
 
     const lines = monitors.map((monitor, index) => {
         const label = monitor.kind === 'series' ? '系列' : '合集';
-        const uname = resolveUname(monitor.mid) || monitor.mid;
+        const { uname } = resolveCollectionIdentity(monitor);
         const health = getCollectionHealth(
             collectionKey(monitor.mid, monitor.kind, monitor.listId),
         );
