@@ -385,27 +385,31 @@ export class BiliLivePollingService {
      * 5. 推送重新开播卡片
      *
      * 各段推送互为独立通知, 各自捕获错误, 单段失败不影响其余;
-     * 推送受 restart_stream 门控, 门控关闭或无绑定目标时仍执行
-     * 运行时清理与首点采集（否则旧场快照会残留到下一场）
+     * 整段只由「重新开播」这一类型逐目标门控 (目标 = 监听记录里的
+     * 目标 ∩ 该会话清单含 restart_stream); 目标为空时一条都不发, 但仍
+     * 执行运行时清理与首点采集（否则旧场快照会残留到下一场）
      */
     private async handleRestart(event: ChangeEvent): Promise<void> {
         const { uid } = event;
-        const pushTypes = pluginState.config.pushTypes;
         const monitor = this.liveStore.getByUid(uid);
-        const targets = monitor?.to ?? [];
-        const canPush =
-            !!pushTypes &&
-            pushTypes.includes('restart_stream') &&
-            targets.length > 0;
-        if (!canPush) {
+        // 整段 (结束信息 + 同接图表 + 重新开播卡) 共用这一份目标集合
+        const targets = (monitor?.to ?? []).filter((toInfo) =>
+            sessionConfigService.isPushTypeEnabled(
+                toInfo.id,
+                toInfo.type,
+                'restart_stream',
+            ),
+        );
+        const hasTargets = targets.length > 0;
+        if (!hasTargets) {
             pluginState.logger.debug(
-                `重新开播推送未启用或目标缺失, 仅清理运行时数据 uid=${uid}`,
+                `重新开播无目标接收, 跳过渲染与推送, 仅清理运行时数据 uid=${uid}`,
             );
         }
 
         // 1. 推送上一场的结束信息（结束时 = 新开播时间）
         // 2. 推送本场同接变化图表（之后清理旧场运行时数据）
-        if (canPush) {
+        if (hasTargets) {
             try {
                 const endEvent: ChangeEvent = {
                     ...event,
@@ -438,7 +442,7 @@ export class BiliLivePollingService {
 
         // 3. 重新开播卡需读取上一场同接统计, 故在清理前构建
         let restartMessage: OB11PostSendMsg['message'] | null = null;
-        if (canPush) {
+        if (hasTargets) {
             try {
                 restartMessage = await buildChangeMessage(
                     event,
@@ -458,7 +462,7 @@ export class BiliLivePollingService {
         void onlineSnapshotService.captureOnStart(uid);
 
         // 5. 推送重新开播卡片
-        if (canPush && restartMessage) {
+        if (hasTargets && restartMessage) {
             try {
                 for (const toInfo of targets) {
                     await sendReplyByToInfo(
