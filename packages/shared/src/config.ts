@@ -254,6 +254,41 @@ export const PUSH_TYPE_OPTIONS: readonly ConfigOption[] = [
     { label: '未直播分区变化', value: 'offline_area_changed' },
 ];
 
+/** 推送类型候选值集合 (由 PUSH_TYPE_OPTIONS 派生, 不另立清单) */
+const PUSH_TYPE_VALUES: ReadonlySet<string> = new Set(
+    PUSH_TYPE_OPTIONS.map((option) => String(option.value)),
+);
+
+/**
+ * 把任意输入解析为推送类型清单 (纯函数)
+ *
+ * 四分支契约:
+ * - 非数组            → `null` (缺失 / 非法)
+ * - 空数组            → `[]`   (用户显式静音: 该会话不收任何变化)
+ * - 非空且至少一项合法 → 合法子集 (过滤非法值与非字符串、去重, 按
+ *                        PUSH_TYPE_OPTIONS 声明顺序归一)
+ * - 非空但一项都不合法 → `null` (坏数据视为缺失, 回落跟随全局)
+ *
+ * 【必须】`[]` 与 `null` 严格区分: `[]` 是用户显式表达的静音, `null`
+ * 是「没有这份清单」(跟随全局)。全非法清单绝不能降级成 `[]` —— 否则一次
+ * 手改文件或类型改名会在用户不知情时把会话永久静音。存储层、服务层与 API
+ * 共用本函数, 不各自过滤。
+ */
+export function parsePushTypes(value: unknown): PushType[] | null {
+    if (!Array.isArray(value)) return null;
+    if (value.length === 0) return [];
+    const present = new Set<string>();
+    for (const item of value) {
+        if (typeof item !== 'string') continue;
+        if (!PUSH_TYPE_VALUES.has(item)) continue;
+        present.add(item);
+    }
+    if (present.size === 0) return null;
+    return PUSH_TYPE_OPTIONS.map((option) =>
+        String(option.value),
+    ).filter((candidate) => present.has(candidate)) as PushType[];
+}
+
 /**
  * 动态监听模式 (与 GLOSSARY.md「动态监听模式」同域)
  *
@@ -391,8 +426,9 @@ export const FIELDS = [
     {
         key: 'pushTypes',
         kind: 'multiSelect',
-        label: '推送变化类型',
-        description: '选择需要推送的直播变化; 空选表示不推送任何变化',
+        label: '全局推送变化类型',
+        description:
+            '未单独设置的会话沿用它; 会话页可逐会话改写, 会话侧不受这里限制; 空选表示这些会话不推送任何变化',
         options: PUSH_TYPE_OPTIONS,
         default: PUSH_TYPE_OPTIONS.map((option) =>
             String(option.value),

@@ -47,7 +47,9 @@ describe('ConfigForm', () => {
             screen.getByPlaceholderText('输入 QQ 号后按回车添加'),
         ).toBeInTheDocument();
         expect(screen.getByText('指令触发方式')).toBeInTheDocument();
-        expect(screen.getByText('推送变化类型')).toBeInTheDocument();
+        expect(
+            screen.getByText('全局推送变化类型'),
+        ).toBeInTheDocument();
         expect(
             screen.getByText('直播轮询间隔(秒)'),
         ).toBeInTheDocument();

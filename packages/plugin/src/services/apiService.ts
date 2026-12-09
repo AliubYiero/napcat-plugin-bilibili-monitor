@@ -22,11 +22,12 @@ import type {
     AddCollectionMonitorRequest,
     AddMonitorRequest,
 } from 'shared';
+import { parsePushTypes } from 'shared';
 import { pluginState } from '../core/state';
 import { HELP_PANELS } from '../handlers/help/helpData.generated';
 import { isCollectionKind } from '../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../store/biliCookieStore';
-import type { SessionType } from '../types';
+import type { PushType, SessionType } from '../types';
 import {
     addCollectionMonitors,
     removeCollectionMonitor,
@@ -61,6 +62,17 @@ function isSessionType(value: unknown): value is SessionType {
 /** 惰性获取 Cookie 存储实例 (避免模块加载期触达未初始化的 pluginState.ctx) */
 function getCookieStore() {
     return BiliCookieStore.getInstance();
+}
+
+/** 会话行上的两个推送类型字段 (自己的清单 + 生效清单), 列表与单行响应同形 */
+function sessionPushTypes(id: string, type: SessionType) {
+    return {
+        pushTypes: sessionConfigService.getPushTypeOverride(id, type),
+        effectivePushTypes: sessionConfigService.getPushTypes(
+            id,
+            type,
+        ),
+    };
 }
 
 /**
@@ -226,6 +238,7 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                         id,
                         'group',
                     ),
+                    ...sessionPushTypes(id, 'group'),
                 };
             });
 
@@ -243,6 +256,7 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                         id,
                         'private',
                     ),
+                    ...sessionPushTypes(id, 'private'),
                 };
             });
 
@@ -278,16 +292,78 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                 const body = req.body as
                     | Record<string, unknown>
                     | undefined;
-                const enabled = Boolean(body?.enabled);
-                sessionConfigService.setSessionEnabled(
-                    id,
-                    type,
-                    enabled,
-                );
+                if (!body) {
+                    return res
+                        .status(400)
+                        .json({ code: -1, message: '请求体为空' });
+                }
+
+                // 字段存在才更新: 只传清单不得把启用开关改成禁用
+                const hasEnabled = Object.hasOwn(body, 'enabled');
+                const hasPushTypes = Object.hasOwn(body, 'pushTypes');
+                if (!hasEnabled && !hasPushTypes) {
+                    return res.status(400).json({
+                        code: -1,
+                        message: '缺少可更新的字段',
+                    });
+                }
+                if (hasEnabled && typeof body.enabled !== 'boolean') {
+                    return res.status(400).json({
+                        code: -1,
+                        message: 'enabled 必须是布尔值',
+                    });
+                }
+
+                let pushTypes: PushType[] | null | undefined;
+                if (hasPushTypes) {
+                    if (body.pushTypes === null) {
+                        pushTypes = null;
+                    } else if (Array.isArray(body.pushTypes)) {
+                        const parsed = parsePushTypes(body.pushTypes);
+                        if (parsed === null) {
+                            return res.status(400).json({
+                                code: -1,
+                                message:
+                                    'pushTypes 必须是合法类型清单或 null',
+                            });
+                        }
+                        pushTypes = parsed;
+                    } else {
+                        return res.status(400).json({
+                            code: -1,
+                            message: 'pushTypes 必须是数组或 null',
+                        });
+                    }
+                }
+
+                if (hasEnabled) {
+                    sessionConfigService.setSessionEnabled(
+                        id,
+                        type,
+                        body.enabled as boolean,
+                    );
+                }
+                if (pushTypes !== undefined) {
+                    sessionConfigService.setSessionPushTypes(
+                        id,
+                        type,
+                        pushTypes,
+                    );
+                }
+
+                const updated = sessionPushTypes(id, type);
                 ctx.logger.info(
-                    `会话 ${type}:${id} 配置已更新: enabled=${enabled}`,
+                    `会话 ${type}:${id} 配置已更新: ` +
+                        `enabled=${String(
+                            sessionConfigService.isSessionEnabled(
+                                id,
+                                type,
+                            ),
+                        )}, pushTypes=${JSON.stringify(
+                            updated.pushTypes,
+                        )}`,
                 );
-                res.json({ code: 0, message: 'ok' });
+                res.json({ code: 0, data: updated });
             } catch (err) {
                 ctx.logger.error('更新会话配置失败:', err);
                 res.status(500).json({

@@ -10,11 +10,15 @@
  * - 启用开关默认开启: 只有显式 `enabled === false` 才禁用; 缺记录 = 启用。
  * - `liveMentionAll` 默认关闭: 只有显式 `true` 才生效 (仅群会话)。
  * - `dynAll` 默认关闭: 只有显式 `true` 才生效 (群与私聊都有效)。
- * - 归一化: 只保留有意义的取值 (enabled:false / liveMentionAll:true / dynAll:true),
- *   皆无的会话整条删除, 文件保持精简。
+ * - `pushTypes` 缺字段 = 跟随全局; 空数组 = 该会话不收任何变化。二者语义不同,
+ *   故空数组是本仓「空数组字段不落盘」纪律的显式例外 (那条纪律面向"空与缺省
+ *   语义相同"的字段)。
+ * - 归一化: 只保留有意义的取值 (enabled:false / liveMentionAll:true / dynAll:true /
+ *   合法 pushTypes 含空数组), 皆无的会话整条删除, 文件保持精简。
  */
 
 import type { SessionConfig, SessionType } from 'shared';
+import { parsePushTypes } from 'shared';
 import { BaseRecordStore } from './BaseRecordStore';
 import { isPlainObject } from './storeFile';
 
@@ -113,8 +117,8 @@ function cleanEntry(key: string, raw: unknown): SessionConfig | null {
 }
 
 /**
- * 归一化记录: 只保留有意义的取值 (enabled:false / liveMentionAll:true);
- * 两者皆无时返回 null (调用方删除该条)。
+ * 归一化记录: 只保留有意义的取值 (enabled:false / liveMentionAll:true /
+ * dynAll:true / 合法 pushTypes); 皆无时返回 null (调用方删除该条)。
  */
 function normalizeRecord(
     record: SessionConfig,
@@ -128,10 +132,14 @@ function normalizeRecord(
         out.liveMentionAll = true;
     }
     if (record.dynAll === true) out.dynAll = true;
+    // 空数组合法 (该会话不收任何变化), 与缺失 (跟随全局) 是两种状态
+    const pushTypes = parsePushTypes(record.pushTypes);
+    if (pushTypes !== null) out.pushTypes = pushTypes;
     if (
         out.enabled === undefined &&
         out.liveMentionAll === undefined &&
-        out.dynAll === undefined
+        out.dynAll === undefined &&
+        out.pushTypes === undefined
     ) {
         return null;
     }

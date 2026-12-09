@@ -15,7 +15,10 @@ vi.mock('../../src/core/state', async () => {
 
 import { sessionConfigService } from '../../src/services/sessionConfigService';
 import { SessionConfigStore } from '../../src/store/sessionConfigStore';
-import { resetFakeState } from '../helpers/pluginState';
+import {
+    resetFakeState,
+    setGlobalPushTypes,
+} from '../helpers/pluginState';
 
 beforeEach(() => {
     resetFakeState();
@@ -85,5 +88,208 @@ describe('批量设置', () => {
         expect(sessionConfigService.isGroupEnabled('1')).toBe(false);
         expect(sessionConfigService.isGroupEnabled('2')).toBe(false);
         expect(sessionConfigService.isGroupEnabled('3')).toBe(false);
+    });
+});
+
+describe('getPushTypeOverride 会话自己的清单', () => {
+    it('未设置时返回 null (跟随全局)', () => {
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+    });
+
+    it('空清单返回空数组, 与跟随全局区分', () => {
+        sessionConfigService.setSessionPushTypes('1', 'group', []);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toEqual([]);
+    });
+
+    it('返回拷贝, 调用方修改不影响存储', () => {
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'start_stream',
+        ]);
+        const first = sessionConfigService.getPushTypeOverride(
+            '1',
+            'group',
+        );
+        first?.push('end_stream');
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toEqual(['start_stream']);
+    });
+});
+
+describe('getPushTypes 生效清单', () => {
+    it('无覆盖时取全局清单', () => {
+        setGlobalPushTypes(['start_stream', 'end_stream']);
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['start_stream', 'end_stream']);
+    });
+
+    it('有覆盖时优先会话清单', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['end_stream']);
+    });
+
+    it('自定义空清单时生效值为空, 不回落全局', () => {
+        setGlobalPushTypes(['start_stream', 'end_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'private', []);
+        expect(
+            sessionConfigService.getPushTypes('1', 'private'),
+        ).toEqual([]);
+    });
+
+    it('返回拷贝, 调用方修改不影响全局清单', () => {
+        setGlobalPushTypes(['start_stream']);
+        const first = sessionConfigService.getPushTypes('1', 'group');
+        first.push('end_stream');
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['start_stream']);
+    });
+});
+
+describe('isPushTypeEnabled 逐类型判定', () => {
+    it('跟随全局时按全局清单判定', () => {
+        setGlobalPushTypes(['start_stream']);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'start_stream',
+            ),
+        ).toBe(true);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'end_stream',
+            ),
+        ).toBe(false);
+    });
+
+    it('自定义清单可开启全局已关闭的类型', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'start_stream',
+            ),
+        ).toBe(false);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'end_stream',
+            ),
+        ).toBe(true);
+    });
+
+    it('会话之间互不影响', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '2',
+                'group',
+                'start_stream',
+            ),
+        ).toBe(true);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '2',
+                'group',
+                'end_stream',
+            ),
+        ).toBe(false);
+    });
+});
+
+describe('setSessionPushTypes 覆盖与恢复', () => {
+    it('null 恢复跟随全局 (字段删除, 非落空清单)', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        sessionConfigService.setSessionPushTypes('1', 'group', null);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['start_stream']);
+    });
+
+    it('与全局等价时删除字段 (顺序无关)', () => {
+        setGlobalPushTypes(['start_stream', 'end_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+            'start_stream',
+        ]);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+    });
+
+    it('全局为空时设置空清单也等价于跟随', () => {
+        setGlobalPushTypes([]);
+        sessionConfigService.setSessionPushTypes('1', 'group', []);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+    });
+
+    it('与全局不同则落盘 (含空清单)', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'start_stream',
+            'end_stream',
+        ]);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toEqual(['start_stream', 'end_stream']);
+
+        sessionConfigService.setSessionPushTypes('2', 'group', []);
+        expect(
+            sessionConfigService.getPushTypeOverride('2', 'group'),
+        ).toEqual([]);
+    });
+
+    it('全非法清单不落盘, 也不静默变成空清单', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'bogus',
+        ] as never);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['start_stream']);
+    });
+
+    it('与启用开关相互独立', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        sessionConfigService.setSessionEnabled('1', 'group', false);
+        expect(sessionConfigService.isGroupEnabled('1')).toBe(false);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toEqual(['end_stream']);
     });
 });
