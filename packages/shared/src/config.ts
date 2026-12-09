@@ -254,9 +254,14 @@ export const PUSH_TYPE_OPTIONS: readonly ConfigOption[] = [
     { label: '未直播分区变化', value: 'offline_area_changed' },
 ];
 
-/** 推送类型候选值集合 (由 PUSH_TYPE_OPTIONS 派生, 不另立清单) */
-const PUSH_TYPE_VALUES: ReadonlySet<string> = new Set(
-    PUSH_TYPE_OPTIONS.map((option) => String(option.value)),
+/** 推送类型候选值清单 (由 PUSH_TYPE_OPTIONS 派生, 不另立清单) */
+export const PUSH_TYPES: readonly PushType[] = PUSH_TYPE_OPTIONS.map(
+    (option) => String(option.value) as PushType,
+);
+
+/** 推送类型候选值集合 (由候选清单派生) */
+const PUSH_TYPE_VALUES: ReadonlySet<string> = new Set<string>(
+    PUSH_TYPES,
 );
 
 /**
@@ -284,9 +289,7 @@ export function parsePushTypes(value: unknown): PushType[] | null {
         present.add(item);
     }
     if (present.size === 0) return null;
-    return PUSH_TYPE_OPTIONS.map((option) =>
-        String(option.value),
-    ).filter((candidate) => present.has(candidate)) as PushType[];
+    return PUSH_TYPES.filter((candidate) => present.has(candidate));
 }
 
 /**
@@ -583,9 +586,10 @@ function sanitizeValue(
                 : field.default;
         case 'multiSelect': {
             if (!Array.isArray(value)) return [...field.default];
-            return value.filter((item) =>
-                field.options.some((option) => option.value === item),
-            );
+            // 与 parsePushTypes 同口径: 按 options 顺序输出去重后的交集
+            return field.options
+                .map((option) => option.value)
+                .filter((optionValue) => value.includes(optionValue));
         }
         case 'stringList':
             return decodeStringList(value, field.default);

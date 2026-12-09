@@ -22,6 +22,7 @@
  *    `seedFile(...)` + `store.reload()` (与构造走同一条 loadFromFile 路径)。
  */
 
+import { PUSH_TYPES } from 'shared';
 import { vi } from 'vitest';
 
 /** 内存"磁盘": 文件名 → 原始 JSON 值 */
@@ -40,16 +41,8 @@ function clone<T>(value: T): T {
     return value === undefined ? value : structuredClone(value);
 }
 
-/** 默认全局推送类型 (与配置默认值一致: 全部七类) */
-const DEFAULT_GLOBAL_PUSH_TYPES = [
-    'start_stream',
-    'end_stream',
-    'restart_stream',
-    'title_changed',
-    'area_changed',
-    'offline_title_changed',
-    'offline_area_changed',
-];
+/** 默认全局推送类型 (与配置默认值一致: 全部类型) */
+const DEFAULT_GLOBAL_PUSH_TYPES: string[] = [...PUSH_TYPES];
 
 /** 替身配置 (与 pluginState.config 同一个对象, 供用例直接改) */
 const fakeConfig = {

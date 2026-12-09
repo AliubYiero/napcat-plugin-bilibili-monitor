@@ -287,6 +287,72 @@ describe('pushTypes 会话清单', () => {
     });
 });
 
+describe('clearPushTypes 显式删除清单', () => {
+    it('只删清单字段, 其它字段保留并一次落盘', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: {
+                    enabled: false,
+                    pushTypes: ['start_stream'],
+                },
+            },
+        ]);
+        store.clearPushTypes('123', 'group');
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            enabled: false,
+        });
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: {
+                'group:123': {
+                    id: '123',
+                    type: 'group',
+                    enabled: false,
+                },
+            },
+        });
+    });
+
+    it('记录只剩清单时整条删除', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: { pushTypes: [] },
+            },
+        ]);
+        store.clearPushTypes('123', 'group');
+        expect(store.find('123', 'group')).toBeUndefined();
+        expect(readFile(FILE)).toEqual({ version: 1, data: {} });
+    });
+
+    it('无记录时不动已有数据', () => {
+        store.upsert([
+            {
+                id: '1',
+                type: 'group',
+                config: { enabled: false },
+            },
+        ]);
+        store.clearPushTypes('999', 'group');
+        expect(store.find('999', 'group')).toBeUndefined();
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: {
+                'group:1': {
+                    id: '1',
+                    type: 'group',
+                    enabled: false,
+                },
+            },
+        });
+    });
+});
+
 describe('loadFromFile 清洗', () => {
     it('丢弃键与值不自洽的记录', () => {
         seedFile(FILE, {

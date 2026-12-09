@@ -78,6 +78,19 @@ class SessionConfigService {
     }
 
     /**
+     * 筛选出接收指定推送类型的目标 (返回新数组, 不改输入)。
+     * 唯一查询入口仍是 isPushTypeEnabled, 业务侧不自行拼筛选条件。
+     */
+    filterPushTargets<T extends { id: string; type: SessionType }>(
+        targets: readonly T[],
+        pushType: PushType,
+    ): T[] {
+        return targets.filter((target) =>
+            this.isPushTypeEnabled(target.id, target.type, pushType),
+        );
+    }
+
+    /**
      * 设置某会话的推送类型清单 (null = 恢复跟随全局)。
      *
      * 与当前全局清单等价时落"删除该字段", 与"只持久化非默认值"纪律一致;
@@ -115,9 +128,7 @@ class SessionConfigService {
         id: string,
         type: SessionType,
     ): void {
-        this.store.upsert([
-            { id, type, config: { pushTypes: undefined } },
-        ]);
+        this.store.clearPushTypes(id, type);
     }
 
     /** 全部会话记录 (供 WebUI/API 列举) */

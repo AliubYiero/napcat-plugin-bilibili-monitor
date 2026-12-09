@@ -253,6 +253,47 @@ describe('parsePushTypes 清单解析', () => {
     });
 });
 
+describe('sanitizeConfig multiSelect 去重与顺序', () => {
+    it('按候选项声明顺序输出, 与输入顺序无关', () => {
+        expect(
+            sanitizeConfig({
+                triggerModes: ['atBot', 'prefix'],
+            }).triggerModes,
+        ).toEqual(['prefix', 'atBot']);
+    });
+
+    it('重复项只保留一份', () => {
+        expect(
+            sanitizeConfig({
+                triggerModes: ['atBot', 'atBot', 'prefix'],
+            }).triggerModes,
+        ).toEqual(['prefix', 'atBot']);
+        expect(
+            sanitizeConfig({
+                pushTypes: [
+                    'end_stream',
+                    'start_stream',
+                    'end_stream',
+                ],
+            }).pushTypes,
+        ).toEqual(['start_stream', 'end_stream']);
+    });
+
+    it('与清单解析同口径: 过滤非法项并按候选项顺序归一', () => {
+        const input = [
+            'end_stream',
+            'bogus',
+            1,
+            null,
+            'start_stream',
+            'end_stream',
+        ];
+        expect(
+            sanitizeConfig({ pushTypes: input }).pushTypes,
+        ).toEqual(parsePushTypes(input));
+    });
+});
+
 describe('sanitizeConfig triggerModes 取值收敛', () => {
     it('剔除非法触发方式, 保留合法的', () => {
         expect(

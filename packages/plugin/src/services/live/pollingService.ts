@@ -233,16 +233,15 @@ export class BiliLivePollingService {
             }
 
             const monitor = this.liveStore.getByUid(uid);
-            // 推送目标 = 监听记录里的目标 ∩ 该会话清单含本事件类型
-            const targets = (monitor?.to ?? []).filter((toInfo) =>
-                sessionConfigService.isPushTypeEnabled(
-                    toInfo.id,
-                    toInfo.type,
-                    type,
-                ),
-            );
 
             try {
+                // 推送目标 = 监听记录里的目标 ∩ 该会话清单含本事件类型。
+                // 筛选在 try 内: 它抛错也要走 finally 的下播清场
+                const targets =
+                    sessionConfigService.filterPushTargets(
+                        monitor?.to ?? [],
+                        type,
+                    );
                 if (!monitor || targets.length === 0) {
                     pluginState.logger.debug(
                         `事件 ${type} 无目标接收, 跳过渲染与推送 uid=${uid}`,
@@ -294,55 +293,54 @@ export class BiliLivePollingService {
         );
         if (!message) {
             pluginState.logger.debug(
-                `事件 ${type} 无法渲染推送消息, 跳过 uid=${uid}`,
+                `事件 ${type} 无法渲染推送消息, 跳过卡片推送 uid=${uid}`,
             );
-            return;
-        }
+        } else {
+            for (const toInfo of targets) {
+                pluginState.logger.debug(
+                    `推送 ${type} 通知到 ${toInfo.type}: ${toInfo.id}（uid=${uid}）`,
+                );
 
-        for (const toInfo of targets) {
-            pluginState.logger.debug(
-                `推送 ${type} 通知到 ${toInfo.type}: ${toInfo.id}（uid=${uid}）`,
-            );
-
-            // 开播事件: 群目标存在开播 @ 订阅时, 按 10 人一组额外发送 @ 提醒
-            if (
-                event.type === 'start_stream' &&
-                toInfo.type === 'group'
-            ) {
-                const mentionUsers = toInfo.mentionUsers ?? [];
-                if (mentionUsers.length > 0) {
-                    const uname = monitor.uname || uid;
-                    await sendMentionMessages(
-                        pluginState.ctx,
-                        toInfo,
-                        mentionUsers,
-                        uname,
-                    );
+                // 开播事件: 群目标存在开播 @ 订阅时, 按 10 人一组额外发送 @ 提醒
+                if (
+                    event.type === 'start_stream' &&
+                    toInfo.type === 'group'
+                ) {
+                    const mentionUsers = toInfo.mentionUsers ?? [];
+                    if (mentionUsers.length > 0) {
+                        const uname = monitor.uname || uid;
+                        await sendMentionMessages(
+                            pluginState.ctx,
+                            toInfo,
+                            mentionUsers,
+                            uname,
+                        );
+                    }
                 }
-            }
 
-            // 开播且本群开启 @全体成员提醒时, 机器人为管理员且当日
-            // 配额未用完方可在消息前置 @全体; 否则静默降级为普通消息
-            let outgoing: OB11PostSendMsg['message'] = message;
-            if (
-                event.type === 'start_stream' &&
-                toInfo.type === 'group' &&
-                sessionConfigService.isLiveMentionAllEnabled(
-                    toInfo.id,
-                ) &&
-                (await canSendAtAll(pluginState.ctx, toInfo.id))
-            ) {
-                outgoing = prependAtAllMessage(message, '\n');
-            }
+                // 开播且本群开启 @全体成员提醒时, 机器人为管理员且当日
+                // 配额未用完方可在消息前置 @全体; 否则静默降级为普通消息
+                let outgoing: OB11PostSendMsg['message'] = message;
+                if (
+                    event.type === 'start_stream' &&
+                    toInfo.type === 'group' &&
+                    sessionConfigService.isLiveMentionAllEnabled(
+                        toInfo.id,
+                    ) &&
+                    (await canSendAtAll(pluginState.ctx, toInfo.id))
+                ) {
+                    outgoing = prependAtAllMessage(message, '\n');
+                }
 
-            await sendReplyByToInfo(
-                pluginState.ctx,
-                toInfo,
-                outgoing,
-            );
+                await sendReplyByToInfo(
+                    pluginState.ctx,
+                    toInfo,
+                    outgoing,
+                );
+            }
         }
 
-        // 下播: 同接图表只发给勾了下播的目标
+        // 下播: 同接图表只发给勾了下播的目标, 与卡片渲染结果无关
         // (运行时数据清场由 handleChange 无条件执行, 在图表读完快照之后)
         if (event.type === 'end_stream') {
             await this.pushOnlineChart(event, targets);
@@ -393,12 +391,9 @@ export class BiliLivePollingService {
         const { uid } = event;
         const monitor = this.liveStore.getByUid(uid);
         // 整段 (结束信息 + 同接图表 + 重新开播卡) 共用这一份目标集合
-        const targets = (monitor?.to ?? []).filter((toInfo) =>
-            sessionConfigService.isPushTypeEnabled(
-                toInfo.id,
-                toInfo.type,
-                'restart_stream',
-            ),
+        const targets = sessionConfigService.filterPushTargets(
+            monitor?.to ?? [],
+            'restart_stream',
         );
         const hasTargets = targets.length > 0;
         if (!hasTargets) {

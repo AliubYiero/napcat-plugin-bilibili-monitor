@@ -258,6 +258,52 @@ describe('isPushTypeEnabled 逐类型判定', () => {
     });
 });
 
+describe('filterPushTargets 目标过滤', () => {
+    const targets = [
+        { id: '1', type: 'group' as const },
+        { id: '2', type: 'group' as const },
+        { id: '3', type: 'private' as const },
+    ];
+
+    it('保留生效清单包含该类型的会话, 返回新数组', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('2', 'group', [
+            'end_stream',
+        ]);
+        const filtered = sessionConfigService.filterPushTargets(
+            targets,
+            'start_stream',
+        );
+        expect(filtered.map((target) => target.id)).toEqual([
+            '1',
+            '3',
+        ]);
+        expect(filtered).not.toBe(targets);
+        expect(targets).toHaveLength(3);
+    });
+
+    it('会话自己的清单可开启全局已关闭的类型', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        const filtered = sessionConfigService.filterPushTargets(
+            targets,
+            'end_stream',
+        );
+        expect(filtered.map((target) => target.id)).toEqual(['1']);
+    });
+
+    it('空目标是空结果', () => {
+        expect(
+            sessionConfigService.filterPushTargets(
+                [],
+                'start_stream',
+            ),
+        ).toEqual([]);
+    });
+});
+
 describe('setSessionPushTypes 覆盖与恢复', () => {
     it('null 恢复跟随全局 (字段删除, 非落空清单)', () => {
         setGlobalPushTypes(['start_stream']);
@@ -319,6 +365,19 @@ describe('setSessionPushTypes 覆盖与恢复', () => {
         expect(
             sessionConfigService.getPushTypes('1', 'group'),
         ).toEqual(['start_stream']);
+    });
+
+    it('null 恢复跟随全局时字段消失, 其它字段保留', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+        sessionConfigService.setSessionEnabled('1', 'group', false);
+        sessionConfigService.setSessionPushTypes('1', 'group', null);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+        expect(sessionConfigService.isGroupEnabled('1')).toBe(false);
     });
 
     it('与启用开关相互独立', () => {

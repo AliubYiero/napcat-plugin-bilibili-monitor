@@ -5,7 +5,7 @@ import {
     useMemo,
     useState,
 } from 'react';
-import { PUSH_TYPE_OPTIONS } from 'shared';
+import { PUSH_TYPE_OPTIONS, PUSH_TYPES } from 'shared';
 import {
     IconCheck,
     IconGroup,
@@ -24,11 +24,6 @@ type TabType = 'group' | 'private';
 function sessionKey(session: SessionInfo): string {
     return `${session.type}:${session.id}`;
 }
-
-/** 七个推送类型候选值（全选快捷用, 顺序与候选项一致） */
-const ALL_PUSH_TYPES = PUSH_TYPE_OPTIONS.map(
-    (option) => String(option.value) as PushType,
-);
 
 export default function SessionsPage() {
     const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -526,7 +521,7 @@ export default function SessionsPage() {
                                                             void updatePushTypes(
                                                                 session,
                                                                 [
-                                                                    ...ALL_PUSH_TYPES,
+                                                                    ...PUSH_TYPES,
                                                                 ],
                                                             )
                                                         }

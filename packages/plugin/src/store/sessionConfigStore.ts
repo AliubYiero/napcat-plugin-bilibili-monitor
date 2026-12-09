@@ -93,6 +93,25 @@ export class SessionConfigStore extends BaseRecordStore<SessionConfig> {
         if (changed) this.saveToFile();
     }
 
+    /**
+     * 显式删除某会话自己的推送类型清单 (恢复跟随全局) 并一次落盘。
+     * 记录删空即删条目; 缺记录时不动文件。
+     */
+    clearPushTypes(id: string, type: SessionType): void {
+        const key = sessionConfigKey(id, type);
+        const record = this.data[key];
+        if (!record) return;
+        const next: SessionConfig = { ...record };
+        delete next.pushTypes;
+        const normalized = normalizeRecord(next);
+        if (normalized) {
+            this.data[key] = normalized;
+        } else {
+            delete this.data[key];
+        }
+        this.saveToFile();
+    }
+
     protected loadFromFile(): Record<string, SessionConfig> {
         const raw = super.loadFromFile();
         const out: Record<string, SessionConfig> = {};
