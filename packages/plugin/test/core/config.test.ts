@@ -234,13 +234,19 @@ describe('parsePushTypes 清单解析', () => {
         ).toEqual(['area_changed']);
     });
 
-    it('空数组合法, 与缺失严格区分', () => {
+    it('空数组是显式静音', () => {
         expect(parsePushTypes([])).toEqual([]);
-        expect(parsePushTypes(undefined)).toBeNull();
+    });
+
+    it('非空数组全非法视为缺失, 不能降级成空清单', () => {
+        expect(parsePushTypes(['bogus'])).toBeNull();
+        expect(parsePushTypes([1, null, {}])).toBeNull();
+        expect(parsePushTypes(['bogus', 42])).toBeNull();
     });
 
     it('非数组输入视为非法/缺失, 不当成空清单', () => {
         expect(parsePushTypes(null)).toBeNull();
+        expect(parsePushTypes(undefined)).toBeNull();
         expect(parsePushTypes('start_stream')).toBeNull();
         expect(parsePushTypes({ 0: 'start_stream' })).toBeNull();
         expect(parsePushTypes(7)).toBeNull();

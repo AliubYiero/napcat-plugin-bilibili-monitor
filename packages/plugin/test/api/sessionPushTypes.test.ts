@@ -228,6 +228,50 @@ describe('POST /sessions/:type/:id/config', () => {
         });
     });
 
+    it('空数组是显式静音, 返回空清单', async () => {
+        setGlobalPushTypes(['start_stream']);
+
+        const res = await request(
+            'POST',
+            '/sessions/:type/:id/config',
+            {
+                params: { type: 'group', id: '1' },
+                body: { pushTypes: [] },
+            },
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toMatchObject({
+            code: 0,
+            data: {
+                pushTypes: [],
+                effectivePushTypes: [],
+            },
+        });
+    });
+
+    it('全非法清单返回 400 且不覆盖既有清单', async () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'end_stream',
+        ]);
+
+        const res = await request(
+            'POST',
+            '/sessions/:type/:id/config',
+            {
+                params: { type: 'group', id: '1' },
+                body: { pushTypes: ['bogus'] },
+            },
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toMatchObject({ code: -1 });
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toEqual(['end_stream']);
+    });
+
     it('清单既非数组也非 null 时返回 400', async () => {
         const res = await request(
             'POST',

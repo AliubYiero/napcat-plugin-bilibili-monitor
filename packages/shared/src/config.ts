@@ -262,21 +262,28 @@ const PUSH_TYPE_VALUES: ReadonlySet<string> = new Set(
 /**
  * 把任意输入解析为推送类型清单 (纯函数)
  *
- * - 数组: 过滤非法取值 / 非字符串、去重, 并按 PUSH_TYPE_OPTIONS 的声明顺序归一
- * - 非数组: 视为「非法 / 缺失」, 返回 `null`
+ * 四分支契约:
+ * - 非数组            → `null` (缺失 / 非法)
+ * - 空数组            → `[]`   (用户显式静音: 该会话不收任何变化)
+ * - 非空且至少一项合法 → 合法子集 (过滤非法值与非字符串、去重, 按
+ *                        PUSH_TYPE_OPTIONS 声明顺序归一)
+ * - 非空但一项都不合法 → `null` (坏数据视为缺失, 回落跟随全局)
  *
- * 【必须】空数组原样返回 `[]`, 与 `null` 严格区分: 本仓里 `[]` 表示
- * 「该会话不收任何变化」, `null` 表示「没有这份清单」(跟随全局)。存储层、
- * 服务层与 API 共用本函数, 不各自过滤。
+ * 【必须】`[]` 与 `null` 严格区分: `[]` 是用户显式表达的静音, `null`
+ * 是「没有这份清单」(跟随全局)。全非法清单绝不能降级成 `[]` —— 否则一次
+ * 手改文件或类型改名会在用户不知情时把会话永久静音。存储层、服务层与 API
+ * 共用本函数, 不各自过滤。
  */
 export function parsePushTypes(value: unknown): PushType[] | null {
     if (!Array.isArray(value)) return null;
+    if (value.length === 0) return [];
     const present = new Set<string>();
     for (const item of value) {
         if (typeof item !== 'string') continue;
         if (!PUSH_TYPE_VALUES.has(item)) continue;
         present.add(item);
     }
+    if (present.size === 0) return null;
     return PUSH_TYPE_OPTIONS.map((option) =>
         String(option.value),
     ).filter((candidate) => present.has(candidate)) as PushType[];

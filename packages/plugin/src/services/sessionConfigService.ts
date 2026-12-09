@@ -92,7 +92,9 @@ class SessionConfigService {
             this.clearPushTypeOverride(id, type);
             return;
         }
-        const next = parsePushTypes(types) ?? [];
+        const next = parsePushTypes(types);
+        // 非法清单不落盘 (API 已先校验); 不能把坏数据静默写成静音或跟随
+        if (next === null) return;
         const global = this.getGlobalPushTypes();
         const sameAsGlobal =
             next.length === global.length &&

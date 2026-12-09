@@ -22,6 +22,7 @@ import type {
     AddCollectionMonitorRequest,
     AddMonitorRequest,
 } from 'shared';
+import { parsePushTypes } from 'shared';
 import { pluginState } from '../core/state';
 import { HELP_PANELS } from '../handlers/help/helpData.generated';
 import { isCollectionKind } from '../store/biliCollectionMonitorStore';
@@ -318,7 +319,15 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                     if (body.pushTypes === null) {
                         pushTypes = null;
                     } else if (Array.isArray(body.pushTypes)) {
-                        pushTypes = body.pushTypes as PushType[];
+                        const parsed = parsePushTypes(body.pushTypes);
+                        if (parsed === null) {
+                            return res.status(400).json({
+                                code: -1,
+                                message:
+                                    'pushTypes 必须是合法类型清单或 null',
+                            });
+                        }
+                        pushTypes = parsed;
                     } else {
                         return res.status(400).json({
                             code: -1,

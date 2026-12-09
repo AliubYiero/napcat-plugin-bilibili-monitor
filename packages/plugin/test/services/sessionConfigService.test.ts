@@ -268,6 +268,19 @@ describe('setSessionPushTypes 覆盖与恢复', () => {
         ).toEqual([]);
     });
 
+    it('全非法清单不落盘, 也不静默变成空清单', () => {
+        setGlobalPushTypes(['start_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'bogus',
+        ] as never);
+        expect(
+            sessionConfigService.getPushTypeOverride('1', 'group'),
+        ).toBeNull();
+        expect(
+            sessionConfigService.getPushTypes('1', 'group'),
+        ).toEqual(['start_stream']);
+    });
+
     it('与启用开关相互独立', () => {
         setGlobalPushTypes(['start_stream']);
         sessionConfigService.setSessionPushTypes('1', 'group', [

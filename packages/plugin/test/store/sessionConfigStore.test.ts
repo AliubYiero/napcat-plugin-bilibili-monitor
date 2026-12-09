@@ -226,6 +226,32 @@ describe('pushTypes 会话清单', () => {
         expect(store.find('2', 'group')).toBeUndefined();
     });
 
+    it('全非法清单不保留字段 (视为缺失)', () => {
+        store.upsert([
+            {
+                id: '4',
+                type: 'group',
+                config: { pushTypes: ['bogus'] as never },
+            },
+            {
+                id: '5',
+                type: 'group',
+                config: {
+                    enabled: false,
+                    pushTypes: ['bogus'] as never,
+                },
+            },
+        ]);
+        // 无其它字段 → 整条删除
+        expect(store.find('4', 'group')).toBeUndefined();
+        // 有其它字段 → 保留记录, 但不保留 pushTypes
+        expect(store.find('5', 'group')).toEqual({
+            id: '5',
+            type: 'group',
+            enabled: false,
+        });
+    });
+
     it('与其它字段共存, 互不影响', () => {
         store.upsert([
             {
@@ -321,9 +347,15 @@ describe('loadFromFile 清洗', () => {
                     type: 'group',
                     pushTypes: ['bogus', 'end_stream'],
                 },
+                'group:4': {
+                    id: '4',
+                    type: 'group',
+                    pushTypes: ['bogus'],
+                },
             },
         });
         store.reload();
+        // 空数组保留; 非数组 / 全非法清单视为缺失, 记录无其它字段即剔除
         expect(store.keys()).toEqual(['group:1', 'group:3']);
         expect(store.find('1', 'group')?.pushTypes).toEqual([]);
         expect(store.find('3', 'group')?.pushTypes).toEqual([
