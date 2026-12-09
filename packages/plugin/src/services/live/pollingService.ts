@@ -17,6 +17,7 @@ import { canSendAtAll } from '../../core/atAll';
 import { pluginState } from '../../core/state';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import {
+    type BiliLiveMonitor,
     BiliLiveMonitorStore,
     type BiliLiveMonitorToInfo,
 } from '../../store/biliLiveMonitorStore';
@@ -231,95 +232,120 @@ export class BiliLivePollingService {
                 return;
             }
 
-            // 1. 过滤未启用的推送类型
-            const pushTypes = pluginState.config.pushTypes;
-            if (!pushTypes?.includes(type)) {
-                pluginState.logger.debug(
-                    `推送类型 ${type} 未启用, 跳过 uid=${uid}`,
-                );
-                return;
-            }
-
-            // 2. 查询该主播绑定的推送目标
             const monitor = this.liveStore.getByUid(uid);
-            if (!monitor || monitor.to.length === 0) {
-                pluginState.logger.debug(
-                    `主播 ${uid} 未绑定推送目标, 跳过`,
-                );
-                return;
-            }
-
-            // 3. 开播: 若该主播也在动态监听中, 先拉一次动态并推送,
-            //    保证新动态先于开播通知 (失败静默, 不阻断开播)
-            if (event.type === 'start_stream') {
-                await this.pushPendingDynamics(uid);
-            }
-
-            // 4. 渲染推送消息: 优先图片卡片, 渲染失败时回退纯文本
-            //    兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
-            const message = await buildChangeMessage(
-                event,
-                this.roomStore,
-                monitor.uname,
+            // 推送目标 = 监听记录里的目标 ∩ 该会话清单含本事件类型
+            const targets = (monitor?.to ?? []).filter((toInfo) =>
+                sessionConfigService.isPushTypeEnabled(
+                    toInfo.id,
+                    toInfo.type,
+                    type,
+                ),
             );
-            if (!message) {
-                pluginState.logger.debug(
-                    `事件 ${type} 无法渲染推送消息, 跳过 uid=${uid}`,
-                );
-                return;
-            }
 
-            // 5. 逐个目标发送
-            for (const toInfo of monitor.to) {
-                pluginState.logger.debug(
-                    `推送 ${type} 通知到 ${toInfo.type}: ${toInfo.id}（uid=${uid}）`,
-                );
-
-                // 开播事件: 群目标存在开播 @ 订阅时, 按 10 人一组额外发送 @ 提醒
-                if (
-                    event.type === 'start_stream' &&
-                    toInfo.type === 'group'
-                ) {
-                    const mentionUsers = toInfo.mentionUsers ?? [];
-                    if (mentionUsers.length > 0) {
-                        const uname = monitor.uname || uid;
-                        await sendMentionMessages(
-                            pluginState.ctx,
-                            toInfo,
-                            mentionUsers,
-                            uname,
-                        );
-                    }
+            try {
+                if (!monitor || targets.length === 0) {
+                    pluginState.logger.debug(
+                        `事件 ${type} 无目标接收, 跳过渲染与推送 uid=${uid}`,
+                    );
+                } else {
+                    await this.pushChangeToTargets(
+                        event,
+                        monitor,
+                        targets,
+                    );
                 }
-
-                // 开播且本群开启 @全体成员提醒时, 机器人为管理员且当日
-                // 配额未用完方可在消息前置 @全体; 否则静默降级为普通消息
-                let outgoing: OB11PostSendMsg['message'] = message;
-                if (
-                    event.type === 'start_stream' &&
-                    toInfo.type === 'group' &&
-                    sessionConfigService.isLiveMentionAllEnabled(
-                        toInfo.id,
-                    ) &&
-                    (await canSendAtAll(pluginState.ctx, toInfo.id))
-                ) {
-                    outgoing = prependAtAllMessage(message, '\n');
+            } finally {
+                // 下播清场无条件执行: 不随有无目标、勾没勾下播而变,
+                // 否则别人要看的图表会缺数据、状态页会残留上一场同接数
+                if (event.type === 'end_stream') {
+                    this.roomStore.clearRuntimeData(uid);
                 }
-
-                await sendReplyByToInfo(
-                    pluginState.ctx,
-                    toInfo,
-                    outgoing,
-                );
-            }
-
-            // 6. 下播推送完成后清理同接运行时数据（推送时仍需读取快照计算平均同接）
-            if (event.type === 'end_stream') {
-                await this.pushOnlineChart(event, monitor.to);
-                this.roomStore.clearRuntimeData(event.uid);
             }
         } catch (err) {
             pluginState.logger.error('处理直播间变化事件出错:', err);
+        }
+    }
+
+    /**
+     * 把一条变化事件渲染一次, 依次推送给已按会话清单筛过的目标。
+     *
+     * 开播 @ 订阅与 @全体成员留在同一个目标循环里: 它们跟着该目标的
+     * 「开播」开关走, 与推送共用同一份目标判定, 不需要第二处判断。
+     */
+    private async pushChangeToTargets(
+        event: ChangeEvent,
+        monitor: BiliLiveMonitor,
+        targets: BiliLiveMonitorToInfo[],
+    ): Promise<void> {
+        const { uid, type } = event;
+
+        // 开播: 若该主播也在动态监听中, 先拉一次动态并推送,
+        // 保证新动态先于开播通知 (失败静默, 不阻断开播)
+        if (event.type === 'start_stream') {
+            await this.pushPendingDynamics(uid);
+        }
+
+        // 渲染一次, 多个目标复用同一份消息 (优先图片卡片, 失败回退纯文本)
+        // 兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
+        const message = await buildChangeMessage(
+            event,
+            this.roomStore,
+            monitor.uname,
+        );
+        if (!message) {
+            pluginState.logger.debug(
+                `事件 ${type} 无法渲染推送消息, 跳过 uid=${uid}`,
+            );
+            return;
+        }
+
+        for (const toInfo of targets) {
+            pluginState.logger.debug(
+                `推送 ${type} 通知到 ${toInfo.type}: ${toInfo.id}（uid=${uid}）`,
+            );
+
+            // 开播事件: 群目标存在开播 @ 订阅时, 按 10 人一组额外发送 @ 提醒
+            if (
+                event.type === 'start_stream' &&
+                toInfo.type === 'group'
+            ) {
+                const mentionUsers = toInfo.mentionUsers ?? [];
+                if (mentionUsers.length > 0) {
+                    const uname = monitor.uname || uid;
+                    await sendMentionMessages(
+                        pluginState.ctx,
+                        toInfo,
+                        mentionUsers,
+                        uname,
+                    );
+                }
+            }
+
+            // 开播且本群开启 @全体成员提醒时, 机器人为管理员且当日
+            // 配额未用完方可在消息前置 @全体; 否则静默降级为普通消息
+            let outgoing: OB11PostSendMsg['message'] = message;
+            if (
+                event.type === 'start_stream' &&
+                toInfo.type === 'group' &&
+                sessionConfigService.isLiveMentionAllEnabled(
+                    toInfo.id,
+                ) &&
+                (await canSendAtAll(pluginState.ctx, toInfo.id))
+            ) {
+                outgoing = prependAtAllMessage(message, '\n');
+            }
+
+            await sendReplyByToInfo(
+                pluginState.ctx,
+                toInfo,
+                outgoing,
+            );
+        }
+
+        // 下播: 同接图表只发给勾了下播的目标
+        // (运行时数据清场由 handleChange 无条件执行, 在图表读完快照之后)
+        if (event.type === 'end_stream') {
+            await this.pushOnlineChart(event, targets);
         }
     }
 

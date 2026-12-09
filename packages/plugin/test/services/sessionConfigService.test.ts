@@ -196,6 +196,46 @@ describe('isPushTypeEnabled 逐类型判定', () => {
         ).toBe(true);
     });
 
+    it('自定义空清单时任何类型都不接收, 不回落全局', () => {
+        setGlobalPushTypes(['start_stream', 'end_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', []);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'start_stream',
+            ),
+        ).toBe(false);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'end_stream',
+            ),
+        ).toBe(false);
+    });
+
+    it('同号群与私聊各自独立判定', () => {
+        setGlobalPushTypes(['start_stream', 'end_stream']);
+        sessionConfigService.setSessionPushTypes('1', 'group', [
+            'start_stream',
+        ]);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'group',
+                'end_stream',
+            ),
+        ).toBe(false);
+        expect(
+            sessionConfigService.isPushTypeEnabled(
+                '1',
+                'private',
+                'end_stream',
+            ),
+        ).toBe(true);
+    });
+
     it('会话之间互不影响', () => {
         setGlobalPushTypes(['start_stream']);
         sessionConfigService.setSessionPushTypes('1', 'group', [
