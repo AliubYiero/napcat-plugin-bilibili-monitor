@@ -33,7 +33,7 @@ export interface BiliDynamicMonitor {
     /** 主播名称 */
     uname: string;
     /**
-     * 关注归属: 这条 B 站关注边是谁建的 (见 CONTEXT.md「关注归属」)。
+     * 关注归属: 这条 B 站关注边是谁建的 (见 GLOSSARY.md「关注归属」)。
      * `undefined` 表示尚未与 B 站对账。归属标记与当前监听模式无关 ——
      * 切回逐主播模式后仍保留, 否则 `dyn remove` 再也认不出插件建的关注边。
      */

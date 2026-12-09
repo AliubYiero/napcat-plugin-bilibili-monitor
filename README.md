@@ -297,7 +297,7 @@ graph TD
 | 推送渲染 | `packages/plugin/src/services/fragmentRenderService.ts` | 只产出 HTML + CSS 片段交宿主截图，失败回退纯文本 |
 | 帮助产物 | `packages/plugin/scripts/generateHelp/` | cmds 权威源 → 图片 / 文本 / 结构化数据，`GET /help` 原样返回 |
 
-架构决策记录见 [docs/adr](docs/adr/)，范式文档见 [docs/](docs/)，领域术语见 [CONTEXT.md](CONTEXT.md)。
+架构决策记录见 [docs/adr](docs/adr/)，范式文档见 [docs/](docs/)，领域术语见 [GLOSSARY.md](GLOSSARY.md)。
 
 ## WebUI 页面
 
@@ -343,7 +343,7 @@ git push origin v1.2.0
 - V2 下 `dyn add` 会自动关注该主播并加入 `Monitor` 分组（分组不存在则创建）；`dyn remove` 只在「关注由插件建立且仅在该分组」时取关，用户自己的关注绝不被取消
 - 新增配置项 `dynMonitorMode` 与 `dynFeedCheckIntervalSeconds`（与 `dynPollIntervalSeconds` 按模式互斥显示）
 - WebUI：状态页健康条新增「关注流」徽章、监听列表显示关注归属，会话管理页显示「全量」徽标
-- 文档：新增 [ADR 0017](docs/adr/0017-dynamic-monitor-dual-mode.md)，`CONTEXT.md` 补充关注流相关术语
+- 文档：新增 [ADR 0017](docs/adr/0017-dynamic-monitor-dual-mode.md)，`GLOSSARY.md` 补充关注流相关术语
 - 对账健壮性：关注失败按 uid 隔离并进入 5 分钟退避窗口，单个关注不上的主播不会让 V2 永远停在「对账中」；关停或翻页报错时本轮不推进基线（宁可重推，不可漏推），只有触到单轮上限才推进并标记「已截断」
 - 切模式提示：首次进入 V2 的对账成功后私聊超级管理员，说明「关注 N 人 / 复用 M 人 / 失败 K 人」与只回收插件自建关注的规则；切回 V1 保留关注归属标记，`dyn remove` 在任何模式下都能回收
 - 状态页与指令：健康条与 `#bili dyn all` 状态补「上次对账」「已达单轮上限」，`dyn add` 的回复按关注归属区分「插件关注」与「你已关注」

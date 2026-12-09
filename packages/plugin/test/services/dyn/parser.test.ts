@@ -8,7 +8,7 @@
  * 转发动态的"分隔线拼接"在解析层只到 separator + origCard 为止,
  * 真正的行拼接属消息段组装 (见 test/services/dyn/push.test.ts)。
  *
- * 领域规则来源: CONTEXT.md 的「转发语」「原动态卡片」「动态配图」。
+ * 领域规则来源: GLOSSARY.md 的「转发语」「原动态卡片」「动态配图」。
  */
 import { describe, expect, it } from 'vitest';
 import { parseBiliDynamic } from '../../../src/services/dyn/parserService';

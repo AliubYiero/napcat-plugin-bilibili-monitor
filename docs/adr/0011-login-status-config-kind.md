@@ -30,4 +30,4 @@
 - 登录 UI 变更需同时改 shared 契约与两侧渲染, 但字段位置只在 `FIELDS` 一处声明。
 - 原生面板无法完成扫码, 用户需使用 WebUI 或 `#bili user login`。
 - WebUI 必须遵守来源限制: 指令发起的会话只能等待结束, 不能在页面上强制刷新。
-- 相关范式: `config-pattern.md` (kind 与运行时展示块)、`webui-config-pattern.md` (登录卡片与端点)、`CONTEXT.md` (登录状态 / 登录会话 / 二维码版本)。
+- 相关范式: `config-pattern.md` (kind 与运行时展示块)、`webui-config-pattern.md` (登录卡片与端点)、`GLOSSARY.md` (登录状态 / 登录会话 / 二维码版本)。

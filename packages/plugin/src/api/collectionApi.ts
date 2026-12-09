@@ -1,7 +1,7 @@
 /**
  * 合集监听的上游接口 (系列 / 合集)
  *
- * 「合集监听」覆盖两种列表 (见 CONTEXT.md):
+ * 「合集监听」覆盖两种列表 (见 GLOSSARY.md):
  * - 系列 (series): `x/series/*`, 免签名, 匿名可读; 本插件仍带 Cookie。
  * - 合集 (season): `polymer/web-space/seasons_archives_list`, 需 WBI 签名。
  *

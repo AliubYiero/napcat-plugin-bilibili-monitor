@@ -631,7 +631,7 @@ async function distribute(
  * 不再静默切片 (D16)。
  *
  * 会话被禁用 (`enabled === false`) 时不推 —— 这是「启用开关只门控指令」
- * 的唯一例外, 理由见 CONTEXT.md 的「全量动态订阅」。
+ * 的唯一例外, 理由见 GLOSSARY.md 的「全量动态订阅」。
  */
 async function pushAllSessions(
     items: PreparedItem[],

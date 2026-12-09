@@ -17,7 +17,7 @@
 | [help-output-pattern.md](./help-output-pattern.md) | 帮助输出: cmds 权威源 → 三类产物 → 运行时变体选择 |
 | [webui-config-pattern.md](./webui-config-pattern.md) | WebUI: 页面集与 hash 路由、声明式配置表单、无鉴权 API、样式规范 |
 
-命名与术语先读根目录 `CONTEXT.md` (领域术语表, 含 _Avoid_ 反用词); 重大取舍见 `docs/adr/` (索引见下文)。写代码/起名前先查这两处。
+命名与术语先读根目录 `GLOSSARY.md` (领域术语表, 含 _Avoid_ 反用词); 重大取舍见 `docs/adr/` (索引见下文)。写代码/起名前先查这两处。
 
 ## 生命周期铁律
 
@@ -51,8 +51,8 @@ NapCat 插件加载流程: **模块 import → `plugin_init(ctx)` → 运行**�
 
 ## 领域建模纪律
 
-- 领域术语以 `CONTEXT.md` 为唯一权威: 新术语在概念定型时即写入, 带 _Avoid_ 项; 与代码冲突时先校对再改。
-- 默认值语义 (尤其是启用开关的默认开启/关闭) 属于领域决策, 在 CONTEXT.md 声明, 必要时配 ADR。
+- 领域术语以 `GLOSSARY.md` 为唯一权威: 新术语在概念定型时即写入, 带 _Avoid_ 项; 与代码冲突时先校对再改。
+- 默认值语义 (尤其是启用开关的默认开启/关闭) 属于领域决策, 在 GLOSSARY.md 声明, 必要时配 ADR。
 - 状态机类概念 (如"直播会话") 明确事件何时有意义、基线何时重置。
 
 ## 架构决策记录 (ADR) 索引

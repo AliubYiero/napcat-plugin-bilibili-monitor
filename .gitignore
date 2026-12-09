@@ -15,6 +15,7 @@ dist/
 *.swo
 .iflow/
 docs/plans
+graphify-out/
 
 # OS
 .DS_Store
@@ -54,6 +55,7 @@ coverage
 
 # Test tooling artifacts
 .vitest/
+.codegraph/
 
 # Temporary files
 *.tmp

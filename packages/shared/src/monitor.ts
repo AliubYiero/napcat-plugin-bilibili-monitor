@@ -12,7 +12,7 @@ import type { BiliUserProfile } from './login';
 export type MonitorSessionType = 'private' | 'group';
 
 /**
- * 关注归属 (与 CONTEXT.md「关注归属」同域)
+ * 关注归属 (与 GLOSSARY.md「关注归属」同域)
  *
  * 只有两种「已对账」的取值; 尚未对账用字段缺失 (`undefined`) 表达,
  * 不设 `none` 一类的第三值 —— 它无法区分「没查过」与「查过但没有归属」。
@@ -30,7 +30,7 @@ export type MonitorLimitKind =
  * 合集监听的列表类型
  *
  * 系列与合集是两套端点、两套 id 空间, 故记录里以 kind 区分;
- * 二者的统称是「合集监听」(见 CONTEXT.md), 不等于其中之一。
+ * 二者的统称是「合集监听」(见 GLOSSARY.md), 不等于其中之一。
  */
 export type CollectionKind = 'series' | 'season';
 

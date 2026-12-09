@@ -111,7 +111,7 @@ Schema 中允许出现运行时数据 (登录状态、运行统计等), 但只�
 - [ ] 若是枚举/multiSelect: 候选项抽常量, 描述符与默认值共用
 - [ ] 需要归入新分组时: 在 `FIELDS` 中插入 `section` 分隔行, 不新增描述符字段
 - [ ] 确认 `sanitizeConfig` 对该 kind 的既有规则已覆盖语义 (数值区间用 `min`/`max`, 不写自定义分支)
-- [ ] 若语义含默认值选择 (尤其启用类开关): 在 `CONTEXT.md` 与 ADR 中声明
+- [ ] 若语义含默认值选择 (尤其启用类开关): 在 `GLOSSARY.md` 与 ADR 中声明
 - [ ] 从属字段 (只在某个开关开启时才有意义) 用 `showWhen` 声明依赖, 不要拆成两个互不相干的开关
 - [ ] 需要 ctx / 运行时数据时: 只加 `display` / `login` 展示块, 并保持参数注入
 - [ ] 仅布局 / 展示的 kind (`section` / `display` / `login`) 必须无 key, 不进 `PluginConfig`, 不参与 `sanitizeConfig`
@@ -121,4 +121,4 @@ Schema 中允许出现运行时数据 (登录状态、运行统计等), 但只�
 - 与**生命周期铁律**的关系: 配置读盘发生在 `plugin_init` 之后 (且晚于迁移), 清洗是纯函数可在任何时机调用; Schema 构建需要 ctx, 只能在运行期进行。见 `development-pattern.md`。
 - 与**存储范式**的关系: 会话级配置由 store 承载, 遵循 `store-pattern.md` 的单例与延迟实例化纪律。
 - 与**指令分发范式**的关系: 触发方式 (`triggerModes`) 与指令前缀 (`COMMAND_PREFIX` 常量, 不可配) 决定接收层行为, 会话门控在消息入口最前端短路。见 `instruction-pattern.md`。
-- 与**领域建模纪律**的关系: 启用开关等默认值语义是领域决策, 定型时记入 `CONTEXT.md` 并按需补 ADR (本项目见 `docs/adr/0006-session-enabled-default.md`)。
+- 与**领域建模纪律**的关系: 启用开关等默认值语义是领域决策, 定型时记入 `GLOSSARY.md` 并按需补 ADR (本项目见 `docs/adr/0006-session-enabled-default.md`)。

@@ -255,7 +255,7 @@ export const PUSH_TYPE_OPTIONS: readonly ConfigOption[] = [
 ];
 
 /**
- * 动态监听模式 (与 CONTEXT.md「动态监听模式」同域)
+ * 动态监听模式 (与 GLOSSARY.md「动态监听模式」同域)
  *
  * - `perUid`:    逐主播模式, 每个监听主播各拉一次 `feed/space`; 不需要关注主播
  * - `followFeed`: 关注流模式, 探测关注列表的更新数量后再取关注流; 需要把主播
@@ -314,7 +314,7 @@ export interface PluginConfig {
      */
     dynCard: boolean;
     /**
-     * 卡片推送时是否把附图另发一条纯图片消息 (见 CONTEXT.md「附图消息段」)。
+     * 卡片推送时是否把附图另发一条纯图片消息 (见 GLOSSARY.md「附图消息段」)。
      */
     dynSeparateImages: boolean;
     /** 开播 @全体成员时每组 @ 的人数 */

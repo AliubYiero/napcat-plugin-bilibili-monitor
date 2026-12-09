@@ -1,7 +1,7 @@
 /**
  * B 站合集监听存储 (监听配置)
  *
- * 「合集监听」是系列 (series) 与合集 (season) 的统称 (见 CONTEXT.md),
+ * 「合集监听」是系列 (series) 与合集 (season) 的统称 (见 GLOSSARY.md),
  * 持久化到 data 目录的 bilibiliCollectionMonitors.json,
  * 结构: { version: 1, data: BiliCollectionMonitor[] }
  *
@@ -60,7 +60,7 @@ export interface BiliCollectionMonitor {
     /** 推送目标列表 */
     to: BiliCollectionMonitorToInfo[];
     /**
-     * 监听基线 (见 CONTEXT.md):
+     * 监听基线 (见 GLOSSARY.md):
      * `null` = 尚未建立基线; `''` = 已建立且当时列表为空; 有值 = 正常比对
      */
     lastSeenBvid: string | null;

@@ -269,7 +269,7 @@ export function emojiNode(
  * 携带图片的富文本节点
  *
  * nodeType 默认刻意取一个非图片语义的类型名: 解析只按 pics 是否非空
- * 判定, 类型名不参与 (见 CONTEXT.md「动态配图」)。改这个默认值会让
+ * 判定, 类型名不参与 (见 GLOSSARY.md「动态配图」)。改这个默认值会让
  * 相关用例失去证明力。
  */
 export function picNode(

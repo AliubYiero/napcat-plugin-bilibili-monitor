@@ -1,6 +1,6 @@
 # AGENTS.md — NapCat Bilibili 监测插件
 
-本文件是本仓库对 AI 编程代理的唯一指令来源。范式体系的正文在 `docs/`, 领域术语在 `CONTEXT.md`; 本文件只做导航、速查与高频片段, 不复制范式细节。
+本文件是本仓库对 AI 编程代理的唯一指令来源。范式体系的正文在 `docs/`, 领域术语在 `GLOSSARY.md`; 本文件只做导航、速查与高频片段, 不复制范式细节。
 
 业务: 监听 Bilibili 直播间状态与主播动态, 推送到指定 QQ 会话; 推送内容为卡片图片 (HTML + CSS 片段经浏览器渲染插件截图, 失败回退纯文本)。动态/视频监听需 B 站登录 (私聊扫码)。
 
@@ -17,7 +17,7 @@
 | 发消息、消息段工厂、@全体成员三重前置校验 | [docs/message-send-pattern.md](docs/message-send-pattern.md) |
 | 帮助输出: cmds 权威源 → 生成 → 产物 → 变体选择 | [docs/help-output-pattern.md](docs/help-output-pattern.md) |
 | WebUI: 页面集与 hash 路由、声明式配置表单、无鉴权 API、样式规范 | [docs/webui-config-pattern.md](docs/webui-config-pattern.md) |
-| 领域术语 (含 _Avoid_ 反用词)、默认值语义 | [CONTEXT.md](CONTEXT.md) |
+| 领域术语 (含 _Avoid_ 反用词)、默认值语义 | [GLOSSARY.md](GLOSSARY.md) |
 | 难逆转的决策记录 | [docs/adr/](docs/adr/) |
 
 推荐阅读顺序: 总纲 → store → config → instruction → message-send / help-output → webui。
@@ -60,7 +60,7 @@ packages/shared   跨包共享 (单一事实来源)
   src/help.ts               帮助面板类型 (与上游渲染服务手工同步)
   src/index.ts              会话类型 SessionType / SessionConfig / ApiResponse
 docs/             范式文档体系 + ADR
-CONTEXT.md        领域术语表
+GLOSSARY.md       领域术语表
 .example/         NapCat 官方插件开发文档 (外部参考, 勿改)
 ```
 
@@ -105,7 +105,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 - 【必须】后台定时器由所属服务自持 (`timer` 字段 + `stopped` 标志), `plugin_cleanup` 中逐服务 `stop()` (轮询服务 → 扫码登录会话) 后再 `pluginState.cleanup()`; 不设全局定时器注册表。
 - 【必须】每层只做自己的事 (接收层不认识指令语义、分发层不做业务、store 不含业务规则)。
 - 【必须】外部 API 层与业务解耦 (HTTP 封装只管请求/响应, 不做业务判断)。
-- 【必须】领域术语以 `CONTEXT.md` 为唯一权威, 新术语定型即写入 (带 _Avoid_)。
+- 【必须】领域术语以 `GLOSSARY.md` 为唯一权威, 新术语定型即写入 (带 _Avoid_)。
 
 **store / 持久化** ([store-pattern](docs/store-pattern.md))
 - 【必须】数据文件拓扑固定为 7 个 (见 ADR 0007), **不得自行新增或合并**: `bilibiliCookie.json` / `bilibiliLimits.json` / `bilibiliLiveMonitors.json` / `bilibiliDynMonitors.json` / `bilibiliDynRuntimeData.json` / `bilibiliCollectionMonitors.json` / `bilibiliLiveRoomData.json`, 外加会话配置 `bilibiliSessionConfig.json`。
@@ -291,7 +291,7 @@ if (event.post_type !== EventType.MESSAGE) return;  // 只处理消息事件
 
 - 总纲 (强度分级 / 生命周期铁律 / 分层 / ADR 纪律): [docs/development-pattern.md](docs/development-pattern.md)
 - 架构决策记录: [docs/adr/](docs/adr/)
-- 领域术语与默认值语义: [CONTEXT.md](CONTEXT.md)
+- 领域术语与默认值语义: [GLOSSARY.md](GLOSSARY.md)
 - NapCat 官方插件开发文档: [.example/plugin/](.example/plugin/) (`api/`、`mechanism.md`、`structure.md` 等)
 - OneBot 11 API 手册: https://napcat.apifox.cn/
 
@@ -299,12 +299,38 @@ if (event.post_type !== EventType.MESSAGE) return;  // 只处理消息事件
 
 ### Issue tracker
 
-Issue 与 spec 以 markdown 文件记在 `.scratch/<feature-slug>/` (本地, 不入库)。见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+Issues live as local markdown files under `.scratch/<feature-slug>/` in this repo. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-沿用默认五档 (needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix), 以 issue 文件顶部 `Status:` 行承载。见 [docs/agents/triage-labels.md](docs/agents/triage-labels.md)。
+The five canonical triage roles use their default label strings. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-单上下文: 根 `CONTEXT.md` + `docs/adr/`, 另加本仓特有的 `docs/*-pattern.md` 范式文档。见 [docs/agents/domain.md](docs/agents/domain.md)。
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## 动手之前
+
+不要想当然. 不要把困惑藏起来. 把利弊摆出来.
+
+- 把假设明确说出来. 拿不准就问.
+- 有几种理解方式时都列出来, 不要自己悄悄挑一个.
+- 有更简单的做法就直接说; 该反对的时候提出反对.
+- 有地方不清楚就停下来, 说清是哪里困惑, 然后问.
+
+## 文档
+
+- 改 `README.md`, 本指令文件, `docs/` 下的任何文件前, 派子代理执行 `write-docs`; 实现 agent 不得直接改, 只能提建议.
+- 文档描述架构而非实现. 实现细节不写进文档, 需要时拿文档去代码里找.
+- 文档只写当前状态: 不记录「这次改了什么」, 不留阶段性规划字段, 作废的旧决策直接删掉.
+- 写作规范见 `docs/agents/docs-writing.md`, 流程约束见 `docs/agents/docs-flow.md`.
+
+## 代码注释
+
+- 简明, 只解释代码看不出来的意图与约束.
+- 只描述当前状态: 不写修改历史, 不把未经确认的实现偏差写成新的业务规则.
+
+## 禁读区
+
+- 不得读取 `.scratch/archive/` 下任何文件; 需要历史背景时直接问用户.
+- `.scratch/` 下的 spec 与 issue 由当前会话直接读写, 不分发子代理.
