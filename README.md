@@ -17,10 +17,10 @@
 - **同接数监听**：采集开播期间的同接数快照（时间加权平均），支持输出同接变化图表
 - **B 站账号登录**：私聊扫码登录（二维码自动刷新），登录后可使用动态监听与合集监听；原生配置面板展示登录状态
 - **卡片推送**：直播/动态变化以图片卡片形式推送（把 HTML + CSS 片段交给外部渲染插件截图），封面右上角带直播/未直播状态角标，时间显示为事件发生时间（开播推送为开播时间）；渲染失败自动回退纯文本
-- **开播 @ 提醒**：可按主播订阅开播 @ 提醒（`live mention`），也可为整个群开启开播 @全体成员（`live mention all`）
+- **开播 @ 提醒**：可按主播订阅开播 @ 提醒（`live mention`），也可为整个群开启开播 @全体成员（`live mention all`）；两者都跟随该会话的「开播」推送类型，关掉开播就不会发
 - **监听上限管理**：每个会话有监听数量上限（直播/同接/动态/合集独立计数），超级管理员可查看/调整
-- **推送类型可配置**：配置面板中按类型勾选需要推送的变化
-- **WebUI**：内置四个页面（仪表盘 / 监听状态 / 会话管理 / 帮助文档），监听状态页展示直播、动态、合集三类监听与轮询健康，会话管理页可批量启停群与好友的推送
+- **推送类型可按会话配置**：七种变化类型逐项开关，配置面板里的勾选是未单独设置的会话的默认值（不是上限），会话页可逐群/好友改写
+- **WebUI**：内置四个页面（仪表盘 / 监听状态 / 会话管理 / 帮助文档），监听状态页展示直播、动态、合集三类监听与轮询健康，会话管理页可批量启停群与好友、逐会话改写推送类型
 
 ## 指令
 
@@ -153,7 +153,7 @@ V2 需要「关注」与「读流」是同一个账号，因此插件会改动�
 | `adminUsers` | 超级管理员 QQ 号（WebUI 标签输入，运行期为数组） | 空 |
 | `triggerModes` | 指令触发方式（`prefix` / `atBot`，可多选） | 两者都开 |
 | `pollIntervalSeconds` | 直播状态轮询间隔（秒，最小 1） | `60` |
-| `pushTypes` | 需要推送的变化类型（多选，空选 = 不推送） | 全部类型 |
+| `pushTypes` | 推送变化类型（多选），作为未单独设置的会话沿用的**全局默认值**；会话页可逐会话改写，空选 = 这些会话不推送 | 全部类型 |
 | `mentionGroupSize` | 开播 @全体成员时每组 @ 的人数（最小 1） | `10` |
 | `dynMonitorMode` | 动态监听模式（`perUid` 逐主播 V1 / `followFeed` 关注流 V2） | `perUid` |
 | `dynPollIntervalSeconds` | 逐主播模式的动态轮询间隔（秒，最小 1，仅 V1 时显示） | `300` |
@@ -161,7 +161,7 @@ V2 需要「关注」与「读流」是同一个账号，因此插件会改动�
 | `dynCard` | 动态以卡片图片推送（关闭或渲染失败时回退纯文本） | 开 |
 | `dynSeparateImages` | 卡片推送时，附图额外单独发一条纯图片消息（仅卡片开启时显示） | 开 |
 
-> 插件级全局启停由 NapCat 宿主负责（配置中不含 `enabled`）。群/好友级的启停与「全量动态订阅」开关是**会话级配置**，存储在数据目录的 `bilibiliSessionConfig.json`，不写进配置文件，默认开启（全量订阅默认关闭）。
+> 插件级全局启停由 NapCat 宿主负责（配置中不含 `enabled`）。群/好友级的启停、「全量动态订阅」开关与「推送类型」清单是**会话级配置**，存储在数据目录的 `bilibiliSessionConfig.json`，不写进配置文件：启停默认开启，全量订阅默认关闭，推送类型缺省时跟随上面的 `pushTypes`。三者都在 WebUI 的「会话管理」页按会话修改：启停是行内开关，推送类型点该行的「推送类型」列展开逐项勾选，可「跟随全局」「全选」或「清空」。
 
 配置可在 NapCat 原生插件配置面板或插件自带的 WebUI「仪表盘」页中修改。
 
@@ -285,7 +285,7 @@ graph TD
 |------|----------|------|
 | 单例状态 | `packages/plugin/src/core/state.ts` | `pluginState` 全局单例，持有 ctx、config、logger、stats |
 | 配置单源 | `packages/shared/src/config.ts` | `FIELDS` 派生类型/默认值/清洗/原生面板/WebUI 表单 |
-| 会话配置 | `packages/plugin/src/services/sessionConfigService.ts` | 群/好友启停与开播 @全体成员，唯一读写入口，默认开启 |
+| 会话配置 | `packages/plugin/src/services/sessionConfigService.ts` | 群/好友启停、开播 @全体成员与推送类型清单，唯一读写入口，默认开启 |
 | 持久化分层 | `packages/plugin/src/store/storeFile.ts` | `BaseStore` / `BaseRecordStore` + `{version, data}` 包裹 |
 | 数据迁移 | `packages/plugin/src/store/migration/` | 启动时先迁数据再迁配置，迁移早于配置清洗 |
 | 指令三层链路 | `packages/plugin/src/handlers/` | 接收层 → 注册表（装配）→ 分发层（统一校验）→ handler |
@@ -307,7 +307,7 @@ graph TD
 |------|------|----------|
 | 仪表盘 | 运行状态、统计、配置表单（由 shared FIELDS 派生） | `GET /status`、`GET/POST /config` |
 | 监听状态 | 直播、动态、合集三类监听列表与上限，顶部健康条（轮询状态、失败原因、关注流详情） | `GET /monitors/live`、`GET /monitors/dyn`、`GET /monitors/collection`、`GET /monitors/limits`、`GET /monitors/health` |
-| 会话管理 | 群与好友列表、逐个/批量启停推送 | `GET /sessions`、`POST /sessions/:type/:id/config`、`POST /sessions/bulk-config` |
+| 会话管理 | 群与好友列表、逐个/批量启停、逐会话改写推送类型 | `GET /sessions`、`POST /sessions/:type/:id/config`、`POST /sessions/bulk-config` |
 | 帮助文档 | 全部指令面板（含搜索与分页签） | `GET /help` |
 
 登录 B 站账号不在 WebUI 中提供，仍通过私聊指令 `#bili user login` 完成。

@@ -157,6 +157,202 @@ describe('合并与落盘', () => {
     });
 });
 
+describe('pushTypes 会话清单', () => {
+    it('自定义清单落盘并按候选项顺序归一', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: {
+                    pushTypes: ['end_stream', 'start_stream'],
+                },
+            },
+        ]);
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            pushTypes: ['start_stream', 'end_stream'],
+        });
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: {
+                'group:123': {
+                    id: '123',
+                    type: 'group',
+                    pushTypes: ['start_stream', 'end_stream'],
+                },
+            },
+        });
+    });
+
+    it('空清单是有效取值: 落盘且重载后仍在', () => {
+        store.upsert([
+            { id: '123', type: 'group', config: { pushTypes: [] } },
+        ]);
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            pushTypes: [],
+        });
+        store.reload();
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            pushTypes: [],
+        });
+    });
+
+    it('非法值被丢弃: 清单内非法项过滤, 非数组整个字段丢弃', () => {
+        store.upsert([
+            {
+                id: '1',
+                type: 'group',
+                config: {
+                    pushTypes: ['bogus', 'area_changed'] as never,
+                },
+            },
+            {
+                id: '2',
+                type: 'group',
+                config: { pushTypes: 'start_stream' as never },
+            },
+        ]);
+        expect(store.find('1', 'group')).toEqual({
+            id: '1',
+            type: 'group',
+            pushTypes: ['area_changed'],
+        });
+        // 非数组不是有效取值, 且无其它字段 → 整条删除
+        expect(store.find('2', 'group')).toBeUndefined();
+    });
+
+    it('全非法清单不保留字段 (视为缺失)', () => {
+        store.upsert([
+            {
+                id: '4',
+                type: 'group',
+                config: { pushTypes: ['bogus'] as never },
+            },
+            {
+                id: '5',
+                type: 'group',
+                config: {
+                    enabled: false,
+                    pushTypes: ['bogus'] as never,
+                },
+            },
+        ]);
+        // 无其它字段 → 整条删除
+        expect(store.find('4', 'group')).toBeUndefined();
+        // 有其它字段 → 保留记录, 但不保留 pushTypes
+        expect(store.find('5', 'group')).toEqual({
+            id: '5',
+            type: 'group',
+            enabled: false,
+        });
+    });
+
+    it('与其它字段共存, 互不影响', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: {
+                    enabled: false,
+                    pushTypes: ['start_stream'],
+                },
+            },
+        ]);
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            enabled: false,
+            pushTypes: ['start_stream'],
+        });
+    });
+
+    it('私聊会话同样保留清单', () => {
+        store.upsert([
+            {
+                id: '10001',
+                type: 'private',
+                config: { pushTypes: [] },
+            },
+        ]);
+        expect(store.find('10001', 'private')).toEqual({
+            id: '10001',
+            type: 'private',
+            pushTypes: [],
+        });
+    });
+});
+
+describe('clearPushTypes 显式删除清单', () => {
+    it('只删清单字段, 其它字段保留并一次落盘', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: {
+                    enabled: false,
+                    pushTypes: ['start_stream'],
+                },
+            },
+        ]);
+        store.clearPushTypes('123', 'group');
+        expect(store.find('123', 'group')).toEqual({
+            id: '123',
+            type: 'group',
+            enabled: false,
+        });
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: {
+                'group:123': {
+                    id: '123',
+                    type: 'group',
+                    enabled: false,
+                },
+            },
+        });
+    });
+
+    it('记录只剩清单时整条删除', () => {
+        store.upsert([
+            {
+                id: '123',
+                type: 'group',
+                config: { pushTypes: [] },
+            },
+        ]);
+        store.clearPushTypes('123', 'group');
+        expect(store.find('123', 'group')).toBeUndefined();
+        expect(readFile(FILE)).toEqual({ version: 1, data: {} });
+    });
+
+    it('无记录时不动已有数据', () => {
+        store.upsert([
+            {
+                id: '1',
+                type: 'group',
+                config: { enabled: false },
+            },
+        ]);
+        store.clearPushTypes('999', 'group');
+        expect(store.find('999', 'group')).toBeUndefined();
+        expect(readFile(FILE)).toEqual({
+            version: 1,
+            data: {
+                'group:1': {
+                    id: '1',
+                    type: 'group',
+                    enabled: false,
+                },
+            },
+        });
+    });
+});
+
 describe('loadFromFile 清洗', () => {
     it('丢弃键与值不自洽的记录', () => {
         seedFile(FILE, {
@@ -200,5 +396,36 @@ describe('loadFromFile 清洗', () => {
         });
         store.reload();
         expect(store.keys()).toEqual(['group:2']);
+    });
+
+    it('读入时空清单记录保留, 非数组清单记录剔除', () => {
+        seedFile(FILE, {
+            version: 1,
+            data: {
+                'group:1': { id: '1', type: 'group', pushTypes: [] },
+                'group:2': {
+                    id: '2',
+                    type: 'group',
+                    pushTypes: 'start_stream',
+                },
+                'group:3': {
+                    id: '3',
+                    type: 'group',
+                    pushTypes: ['bogus', 'end_stream'],
+                },
+                'group:4': {
+                    id: '4',
+                    type: 'group',
+                    pushTypes: ['bogus'],
+                },
+            },
+        });
+        store.reload();
+        // 空数组保留; 非数组 / 全非法清单视为缺失, 记录无其它字段即剔除
+        expect(store.keys()).toEqual(['group:1', 'group:3']);
+        expect(store.find('1', 'group')?.pushTypes).toEqual([]);
+        expect(store.find('3', 'group')?.pushTypes).toEqual([
+            'end_stream',
+        ]);
     });
 });

@@ -4,6 +4,8 @@
  * 修改此文件后两端类型同步生效，无需手动维护两份定义。
  */
 
+import type { PushType } from './config';
+
 // 配置单一声明源 (字段描述符 + PluginConfig + 默认值/清洗派生)
 export * from './config';
 // 展示块占位符 (token 常量 + 解析纯函数)
@@ -51,6 +53,13 @@ export interface SessionConfig extends SessionConfigBase {
      * 仅关注流模式下可开启；开启期间跳过逐主播推送但不删除其监听记录。
      */
     dynAll?: boolean;
+    /**
+     * 本会话要接收的直播推送类型清单（缺省 = 跟随全局）。
+     *
+     * 空数组表示该会话不接收任何直播变化推送, 与缺字段（跟随全局）语义不同;
+     * 会话侧清单不是全局清单的子集, 可开启全局已关闭的类型。
+     */
+    pushTypes?: PushType[];
 }
 
 // ==================== API 响应 ====================

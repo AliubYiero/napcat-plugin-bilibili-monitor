@@ -52,7 +52,7 @@ export const PAGES = [
     {
         id: 'sessions',
         title: '会话管理',
-        description: '管理群聊与好友的启用与禁用',
+        description: '管理群聊与好友的启用状态与推送类型',
         icon: 'group',
         order: 20,
     },

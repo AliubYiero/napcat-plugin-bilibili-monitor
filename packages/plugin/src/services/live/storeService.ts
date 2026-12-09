@@ -11,6 +11,7 @@ import {
     mapToRoomInfo,
 } from '../../store/biliLiveRoomStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
+import { sessionConfigService } from '../sessionConfigService';
 import { getLiveLimit, isLiveLimitReached } from './limitService';
 import { buildChangeMessage } from './pushCardService';
 
@@ -102,10 +103,10 @@ class BiliLiveStoreService {
                 `已开始监听主播「${liveInfo.uname}」(${uid})`,
             );
 
-            // 添加时主播正在直播 → 立即推送一次开播通知（受推送类型开关约束）
+            // 添加时主播正在直播 → 立即推送一次开播通知 (按目标自己的清单判定)
             if (
                 liveInfo.live_status === 1 &&
-                this.isStartStreamPushEnabled()
+                this.isStartStreamPushEnabled(toInfo)
             ) {
                 await this.pushStartStreamToTarget(
                     uid,
@@ -266,12 +267,15 @@ class BiliLiveStoreService {
     }
 
     /**
-     * 是否启用了"开始直播"推送类型（配置缺失时默认启用）
+     * 该目标是否接收"开始直播"推送 (按目标自己的会话清单判定)
      */
-    private isStartStreamPushEnabled(): boolean {
-        return (
-            pluginState.config.pushTypes?.includes('start_stream') ??
-            true
+    private isStartStreamPushEnabled(
+        toInfo: BiliLiveMonitorToInfo,
+    ): boolean {
+        return sessionConfigService.isPushTypeEnabled(
+            toInfo.id,
+            toInfo.type,
+            'start_stream',
         );
     }
 

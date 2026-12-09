@@ -9,8 +9,10 @@
  * 【必须】store 实例在方法内惰性获取, 不在模块加载期触碰 (此时 ctx / dataPath 尚不可用)。
  */
 
+import { parsePushTypes } from 'shared';
+import { pluginState } from '../core/state';
 import { SessionConfigStore } from '../store/sessionConfigStore';
-import type { SessionConfig, SessionType } from '../types';
+import type { PushType, SessionConfig, SessionType } from '../types';
 
 class SessionConfigService {
     private _store: SessionConfigStore | null = null;
@@ -41,6 +43,92 @@ class SessionConfigService {
     /** 取某会话的完整配置 (缺记录时返回默认形态) */
     getConfig(id: string, type: SessionType): SessionConfig {
         return this.store.getConfig(id, type);
+    }
+
+    // ==================== 会话推送类型 ====================
+
+    /** 全局推送类型清单 (未单独设置的会话沿用它) */
+    private getGlobalPushTypes(): PushType[] {
+        return parsePushTypes(pluginState.config.pushTypes) ?? [];
+    }
+
+    /** 取某会话自己的推送类型清单; null = 跟随全局 */
+    getPushTypeOverride(
+        id: string,
+        type: SessionType,
+    ): PushType[] | null {
+        return parsePushTypes(this.store.find(id, type)?.pushTypes);
+    }
+
+    /** 取某会话生效的推送类型清单 (会话清单 ?? 全局清单) */
+    getPushTypes(id: string, type: SessionType): PushType[] {
+        return (
+            this.getPushTypeOverride(id, type) ??
+            this.getGlobalPushTypes()
+        );
+    }
+
+    /** 某会话是否接收指定推送类型 */
+    isPushTypeEnabled(
+        id: string,
+        type: SessionType,
+        pushType: PushType,
+    ): boolean {
+        return this.getPushTypes(id, type).includes(pushType);
+    }
+
+    /**
+     * 筛选出接收指定推送类型的目标 (返回新数组, 不改输入)。
+     * 唯一查询入口仍是 isPushTypeEnabled, 业务侧不自行拼筛选条件。
+     */
+    filterPushTargets<T extends { id: string; type: SessionType }>(
+        targets: readonly T[],
+        pushType: PushType,
+    ): T[] {
+        return targets.filter((target) =>
+            this.isPushTypeEnabled(target.id, target.type, pushType),
+        );
+    }
+
+    /**
+     * 设置某会话的推送类型清单 (null = 恢复跟随全局)。
+     *
+     * 与当前全局清单等价时落"删除该字段", 与"只持久化非默认值"纪律一致;
+     * 等价按归一化后的清单比较, 顺序不敏感。
+     */
+    setSessionPushTypes(
+        id: string,
+        type: SessionType,
+        types: PushType[] | null,
+    ): void {
+        if (types === null) {
+            this.clearPushTypeOverride(id, type);
+            return;
+        }
+        const next = parsePushTypes(types);
+        // 非法清单不落盘 (API 已先校验); 不能把坏数据静默写成静音或跟随
+        if (next === null) return;
+        const global = this.getGlobalPushTypes();
+        const sameAsGlobal =
+            next.length === global.length &&
+            next.every(
+                (pushType, index) => pushType === global[index],
+            );
+        if (sameAsGlobal) {
+            this.clearPushTypeOverride(id, type);
+            return;
+        }
+        this.store.upsert([
+            { id, type, config: { pushTypes: next } },
+        ]);
+    }
+
+    /** 删除会话自己的清单 (恢复跟随全局) */
+    private clearPushTypeOverride(
+        id: string,
+        type: SessionType,
+    ): void {
+        this.store.clearPushTypes(id, type);
     }
 
     /** 全部会话记录 (供 WebUI/API 列举) */

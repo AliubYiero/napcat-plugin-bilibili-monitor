@@ -17,6 +17,7 @@ import { canSendAtAll } from '../../core/atAll';
 import { pluginState } from '../../core/state';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import {
+    type BiliLiveMonitor,
     BiliLiveMonitorStore,
     type BiliLiveMonitorToInfo,
 } from '../../store/biliLiveMonitorStore';
@@ -231,46 +232,71 @@ export class BiliLivePollingService {
                 return;
             }
 
-            // 1. 过滤未启用的推送类型
-            const pushTypes = pluginState.config.pushTypes;
-            if (!pushTypes?.includes(type)) {
-                pluginState.logger.debug(
-                    `推送类型 ${type} 未启用, 跳过 uid=${uid}`,
-                );
-                return;
-            }
-
-            // 2. 查询该主播绑定的推送目标
             const monitor = this.liveStore.getByUid(uid);
-            if (!monitor || monitor.to.length === 0) {
-                pluginState.logger.debug(
-                    `主播 ${uid} 未绑定推送目标, 跳过`,
-                );
-                return;
-            }
 
-            // 3. 开播: 若该主播也在动态监听中, 先拉一次动态并推送,
-            //    保证新动态先于开播通知 (失败静默, 不阻断开播)
-            if (event.type === 'start_stream') {
-                await this.pushPendingDynamics(uid);
+            try {
+                // 推送目标 = 监听记录里的目标 ∩ 该会话清单含本事件类型。
+                // 筛选在 try 内: 它抛错也要走 finally 的下播清场
+                const targets =
+                    sessionConfigService.filterPushTargets(
+                        monitor?.to ?? [],
+                        type,
+                    );
+                if (!monitor || targets.length === 0) {
+                    pluginState.logger.debug(
+                        `事件 ${type} 无目标接收, 跳过渲染与推送 uid=${uid}`,
+                    );
+                } else {
+                    await this.pushChangeToTargets(
+                        event,
+                        monitor,
+                        targets,
+                    );
+                }
+            } finally {
+                // 下播清场无条件执行: 不随有无目标、勾没勾下播而变,
+                // 否则别人要看的图表会缺数据、状态页会残留上一场同接数
+                if (event.type === 'end_stream') {
+                    this.roomStore.clearRuntimeData(uid);
+                }
             }
+        } catch (err) {
+            pluginState.logger.error('处理直播间变化事件出错:', err);
+        }
+    }
 
-            // 4. 渲染推送消息: 优先图片卡片, 渲染失败时回退纯文本
-            //    兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
-            const message = await buildChangeMessage(
-                event,
-                this.roomStore,
-                monitor.uname,
+    /**
+     * 把一条变化事件渲染一次, 依次推送给已按会话清单筛过的目标。
+     *
+     * 开播 @ 订阅与 @全体成员留在同一个目标循环里: 它们跟着该目标的
+     * 「开播」开关走, 与推送共用同一份目标判定, 不需要第二处判断。
+     */
+    private async pushChangeToTargets(
+        event: ChangeEvent,
+        monitor: BiliLiveMonitor,
+        targets: BiliLiveMonitorToInfo[],
+    ): Promise<void> {
+        const { uid, type } = event;
+
+        // 开播: 若该主播也在动态监听中, 先拉一次动态并推送,
+        // 保证新动态先于开播通知 (失败静默, 不阻断开播)
+        if (event.type === 'start_stream') {
+            await this.pushPendingDynamics(uid);
+        }
+
+        // 渲染一次, 多个目标复用同一份消息 (优先图片卡片, 失败回退纯文本)
+        // 兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
+        const message = await buildChangeMessage(
+            event,
+            this.roomStore,
+            monitor.uname,
+        );
+        if (!message) {
+            pluginState.logger.debug(
+                `事件 ${type} 无法渲染推送消息, 跳过卡片推送 uid=${uid}`,
             );
-            if (!message) {
-                pluginState.logger.debug(
-                    `事件 ${type} 无法渲染推送消息, 跳过 uid=${uid}`,
-                );
-                return;
-            }
-
-            // 5. 逐个目标发送
-            for (const toInfo of monitor.to) {
+        } else {
+            for (const toInfo of targets) {
                 pluginState.logger.debug(
                     `推送 ${type} 通知到 ${toInfo.type}: ${toInfo.id}（uid=${uid}）`,
                 );
@@ -312,14 +338,12 @@ export class BiliLivePollingService {
                     outgoing,
                 );
             }
+        }
 
-            // 6. 下播推送完成后清理同接运行时数据（推送时仍需读取快照计算平均同接）
-            if (event.type === 'end_stream') {
-                await this.pushOnlineChart(event, monitor.to);
-                this.roomStore.clearRuntimeData(event.uid);
-            }
-        } catch (err) {
-            pluginState.logger.error('处理直播间变化事件出错:', err);
+        // 下播: 同接图表只发给勾了下播的目标, 与卡片渲染结果无关
+        // (运行时数据清场由 handleChange 无条件执行, 在图表读完快照之后)
+        if (event.type === 'end_stream') {
+            await this.pushOnlineChart(event, targets);
         }
     }
 
@@ -359,27 +383,28 @@ export class BiliLivePollingService {
      * 5. 推送重新开播卡片
      *
      * 各段推送互为独立通知, 各自捕获错误, 单段失败不影响其余;
-     * 推送受 restart_stream 门控, 门控关闭或无绑定目标时仍执行
-     * 运行时清理与首点采集（否则旧场快照会残留到下一场）
+     * 整段只由「重新开播」这一类型逐目标门控 (目标 = 监听记录里的
+     * 目标 ∩ 该会话清单含 restart_stream); 目标为空时一条都不发, 但仍
+     * 执行运行时清理与首点采集（否则旧场快照会残留到下一场）
      */
     private async handleRestart(event: ChangeEvent): Promise<void> {
         const { uid } = event;
-        const pushTypes = pluginState.config.pushTypes;
         const monitor = this.liveStore.getByUid(uid);
-        const targets = monitor?.to ?? [];
-        const canPush =
-            !!pushTypes &&
-            pushTypes.includes('restart_stream') &&
-            targets.length > 0;
-        if (!canPush) {
+        // 整段 (结束信息 + 同接图表 + 重新开播卡) 共用这一份目标集合
+        const targets = sessionConfigService.filterPushTargets(
+            monitor?.to ?? [],
+            'restart_stream',
+        );
+        const hasTargets = targets.length > 0;
+        if (!hasTargets) {
             pluginState.logger.debug(
-                `重新开播推送未启用或目标缺失, 仅清理运行时数据 uid=${uid}`,
+                `重新开播无目标接收, 跳过渲染与推送, 仅清理运行时数据 uid=${uid}`,
             );
         }
 
         // 1. 推送上一场的结束信息（结束时 = 新开播时间）
         // 2. 推送本场同接变化图表（之后清理旧场运行时数据）
-        if (canPush) {
+        if (hasTargets) {
             try {
                 const endEvent: ChangeEvent = {
                     ...event,
@@ -412,7 +437,7 @@ export class BiliLivePollingService {
 
         // 3. 重新开播卡需读取上一场同接统计, 故在清理前构建
         let restartMessage: OB11PostSendMsg['message'] | null = null;
-        if (canPush) {
+        if (hasTargets) {
             try {
                 restartMessage = await buildChangeMessage(
                     event,
@@ -432,7 +457,7 @@ export class BiliLivePollingService {
         void onlineSnapshotService.captureOnStart(uid);
 
         // 5. 推送重新开播卡片
-        if (canPush && restartMessage) {
+        if (hasTargets && restartMessage) {
             try {
                 for (const toInfo of targets) {
                     await sendReplyByToInfo(

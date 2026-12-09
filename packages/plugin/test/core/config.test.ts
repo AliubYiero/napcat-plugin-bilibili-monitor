@@ -10,7 +10,7 @@
  * packages/shared/src/config.ts 的声明, 属独立于清洗实现的规格。
  */
 
-import { sanitizeConfig } from 'shared';
+import { parsePushTypes, sanitizeConfig } from 'shared';
 import { describe, expect, it } from 'vitest';
 
 /** 清洗函数在输入缺失/非法时应回填的完整默认值 */
@@ -205,6 +205,92 @@ describe('sanitizeConfig pushTypes 取值收敛', () => {
         expect(sanitizeConfig({}).pushTypes).toEqual(
             DEFAULTS.pushTypes,
         );
+    });
+});
+
+describe('parsePushTypes 清单解析', () => {
+    it('按候选项声明顺序归一', () => {
+        expect(
+            parsePushTypes(['end_stream', 'start_stream']),
+        ).toEqual(['start_stream', 'end_stream']);
+        expect(
+            parsePushTypes(['offline_area_changed', 'area_changed']),
+        ).toEqual(['area_changed', 'offline_area_changed']);
+    });
+
+    it('去重', () => {
+        expect(
+            parsePushTypes([
+                'end_stream',
+                'start_stream',
+                'end_stream',
+            ]),
+        ).toEqual(['start_stream', 'end_stream']);
+    });
+
+    it('剔除非法取值与非字符串', () => {
+        expect(
+            parsePushTypes(['bogus', 1, null, 'area_changed']),
+        ).toEqual(['area_changed']);
+    });
+
+    it('空数组是显式静音', () => {
+        expect(parsePushTypes([])).toEqual([]);
+    });
+
+    it('非空数组全非法视为缺失, 不能降级成空清单', () => {
+        expect(parsePushTypes(['bogus'])).toBeNull();
+        expect(parsePushTypes([1, null, {}])).toBeNull();
+        expect(parsePushTypes(['bogus', 42])).toBeNull();
+    });
+
+    it('非数组输入视为非法/缺失, 不当成空清单', () => {
+        expect(parsePushTypes(null)).toBeNull();
+        expect(parsePushTypes(undefined)).toBeNull();
+        expect(parsePushTypes('start_stream')).toBeNull();
+        expect(parsePushTypes({ 0: 'start_stream' })).toBeNull();
+        expect(parsePushTypes(7)).toBeNull();
+    });
+});
+
+describe('sanitizeConfig multiSelect 去重与顺序', () => {
+    it('按候选项声明顺序输出, 与输入顺序无关', () => {
+        expect(
+            sanitizeConfig({
+                triggerModes: ['atBot', 'prefix'],
+            }).triggerModes,
+        ).toEqual(['prefix', 'atBot']);
+    });
+
+    it('重复项只保留一份', () => {
+        expect(
+            sanitizeConfig({
+                triggerModes: ['atBot', 'atBot', 'prefix'],
+            }).triggerModes,
+        ).toEqual(['prefix', 'atBot']);
+        expect(
+            sanitizeConfig({
+                pushTypes: [
+                    'end_stream',
+                    'start_stream',
+                    'end_stream',
+                ],
+            }).pushTypes,
+        ).toEqual(['start_stream', 'end_stream']);
+    });
+
+    it('与清单解析同口径: 过滤非法项并按候选项顺序归一', () => {
+        const input = [
+            'end_stream',
+            'bogus',
+            1,
+            null,
+            'start_stream',
+            'end_stream',
+        ];
+        expect(
+            sanitizeConfig({ pushTypes: input }).pushTypes,
+        ).toEqual(parsePushTypes(input));
     });
 });
 

@@ -1,5 +1,5 @@
 /** WebUI 前端类型定义 */
-import type { PluginConfig } from 'shared';
+import type { PluginConfig, PushType } from 'shared';
 
 export type {
     ApiResponse,
@@ -9,6 +9,7 @@ export type {
     Instruction,
     InstructionSet,
     PluginConfig,
+    PushType,
     Role,
     SessionConfig,
     SessionConfigBase,
@@ -39,6 +40,10 @@ export interface SessionInfo {
     enabled: boolean;
     /** 是否已开启全量动态订阅（仅关注流模式 V2 下有意义） */
     dynAll?: boolean;
+    /** 会话自己的推送类型清单; null = 跟随全局 (未单独设置) */
+    pushTypes?: PushType[] | null;
+    /** 当前生效的推送类型清单 (会话清单 ?? 全局清单) */
+    effectivePushTypes?: PushType[];
     /** 仅群会话提供 */
     memberCount?: number;
     maxMemberCount?: number;

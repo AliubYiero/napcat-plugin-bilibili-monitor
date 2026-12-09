@@ -118,7 +118,7 @@ pnpm deploy:dev              # dev 部署: 以 <name>-dev 新 id 注册, 不覆�
 **会话级配置** ([store-pattern](docs/store-pattern.md) · [config-pattern](docs/config-pattern.md))
 - 【必须】会话配置不进配置文件, 由 `bilibiliSessionConfig.json` (键 `type:id`) 承载, 唯一读写入口是 `sessionConfigService`。
 - 【必须】**默认开启**: 判定为 `enabled !== false` (缺记录视为启用); `liveMentionAll` 反向判定 `=== true` 且仅群会话有效。
-- 【必须】只持久化非默认值 (`enabled === false` / 群 `liveMentionAll === true`), 恢复默认即删除该条记录。
+- 【必须】只持久化非默认值 (`enabled === false` / 群 `liveMentionAll === true` / 与全局清单不等价的 `pushTypes`), 恢复默认即删除该条记录 (删空即删整条)。`pushTypes` 的空数组是有效覆盖值 (该会话不收任何变化), 与缺字段 (跟随全局) 语义不同, 必须原样落盘。
 - 【必须】会话门控在消息入口短路 (群与私聊都过门控), 业务层不再重复判定启用状态。
 
 **配置** ([config-pattern](docs/config-pattern.md))
@@ -196,6 +196,7 @@ import { sessionConfigService } from '../services/sessionConfigService';
 sessionConfigService.isSessionEnabled(id, 'group');  // 单一查询入口; 默认开启 (!== false)
 sessionConfigService.isLiveMentionAllEnabled(id);    // 仅群会话; 默认关闭 (=== true)
 sessionConfigService.setSessionEnabled(id, 'group', false);
+sessionConfigService.setSessionPushTypes(id, 'group', ['start_stream']); // 会话清单; null = 跟随全局
 ```
 
 **消息发送与消息段工厂**

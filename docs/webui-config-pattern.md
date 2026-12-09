@@ -118,9 +118,15 @@ export const DEFAULT_PAGE: PageId = 'status';
 
 `packages/webui/src/pages/SessionsPage.tsx` 对着会话 API:
 
-- `GET /sessions` 拿到群与好友列表 (含 `id` / `type` / `name` / `enabled` / 成员数), 默认全部为启用 (见 ADR 0006)。
-- 单个开关 → `POST /sessions/:type/:id/config`; 批量 → `POST /sessions/bulk-config` (`{ type, enabled, ids }`)。
-- 页面只负责收集意图与提交, 不做启停语义判断 (默认开启/只存非默认值等语义在 `sessionConfigService`)。
+- `GET /sessions` 拿到群与好友列表 (含 `id` / `type` / `name` / `enabled` / `dynAll` / 成员数), 默认全部为启用 (见 ADR 0006);
+  每行另带两个推送类型字段: `pushTypes` 是会话自己的清单 (无覆盖为 `null`), `effectivePushTypes` 是生效清单 (会话清单 ?? 全局清单)。
+- 单个开关 → `POST /sessions/:type/:id/config`, **字段存在才更新**: 只传 `enabled` 不动清单, 只传 `pushTypes` 不动启停,
+  两者都没有返回 400。`pushTypes` 传数组即设置 (空数组 = 该会话不收任何变化), 传 `null` 恢复跟随全局;
+  与当前全局清单等价时后端删掉该字段, 响应回 `{ pushTypes, effectivePushTypes }` 供前端就地刷新这一行。
+- 批量 → `POST /sessions/bulk-config` (`{ type, enabled, ids }`), 这一路只改启停, 不碰推送类型。
+- 表格的「推送类型」列显示三态摘要 (跟随全局 · N 类 / 不接收任何变化 / 自定义 N/7), 点击在行下方展开七个类型开关,
+  外加「跟随全局」「全选」「清空」三个动作; 每次点击立即提交并等响应回填, 不做批量编辑。
+- 页面只负责收集意图与提交, 不做启停或清单语义判断 (默认开启/只存非默认值/与全局是否等价都在 `sessionConfigService`)。
 
 ## 七、监听状态页
 
