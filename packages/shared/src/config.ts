@@ -254,6 +254,34 @@ export const PUSH_TYPE_OPTIONS: readonly ConfigOption[] = [
     { label: '未直播分区变化', value: 'offline_area_changed' },
 ];
 
+/** 推送类型候选值集合 (由 PUSH_TYPE_OPTIONS 派生, 不另立清单) */
+const PUSH_TYPE_VALUES: ReadonlySet<string> = new Set(
+    PUSH_TYPE_OPTIONS.map((option) => String(option.value)),
+);
+
+/**
+ * 把任意输入解析为推送类型清单 (纯函数)
+ *
+ * - 数组: 过滤非法取值 / 非字符串、去重, 并按 PUSH_TYPE_OPTIONS 的声明顺序归一
+ * - 非数组: 视为「非法 / 缺失」, 返回 `null`
+ *
+ * 【必须】空数组原样返回 `[]`, 与 `null` 严格区分: 本仓里 `[]` 表示
+ * 「该会话不收任何变化」, `null` 表示「没有这份清单」(跟随全局)。存储层、
+ * 服务层与 API 共用本函数, 不各自过滤。
+ */
+export function parsePushTypes(value: unknown): PushType[] | null {
+    if (!Array.isArray(value)) return null;
+    const present = new Set<string>();
+    for (const item of value) {
+        if (typeof item !== 'string') continue;
+        if (!PUSH_TYPE_VALUES.has(item)) continue;
+        present.add(item);
+    }
+    return PUSH_TYPE_OPTIONS.map((option) =>
+        String(option.value),
+    ).filter((candidate) => present.has(candidate)) as PushType[];
+}
+
 /**
  * 动态监听模式 (与 GLOSSARY.md「动态监听模式」同域)
  *
@@ -391,8 +419,9 @@ export const FIELDS = [
     {
         key: 'pushTypes',
         kind: 'multiSelect',
-        label: '推送变化类型',
-        description: '选择需要推送的直播变化; 空选表示不推送任何变化',
+        label: '全局推送变化类型',
+        description:
+            '未单独设置的会话沿用它; 会话页可逐会话改写, 会话侧不受这里限制; 空选表示这些会话不推送任何变化',
         options: PUSH_TYPE_OPTIONS,
         default: PUSH_TYPE_OPTIONS.map((option) =>
             String(option.value),

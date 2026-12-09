@@ -40,9 +40,21 @@ function clone<T>(value: T): T {
     return value === undefined ? value : structuredClone(value);
 }
 
+/** 默认全局推送类型 (与配置默认值一致: 全部七类) */
+const DEFAULT_GLOBAL_PUSH_TYPES = [
+    'start_stream',
+    'end_stream',
+    'restart_stream',
+    'title_changed',
+    'area_changed',
+    'offline_title_changed',
+    'offline_area_changed',
+];
+
 /** 替身配置 (与 pluginState.config 同一个对象, 供用例直接改) */
 const fakeConfig = {
     adminUsers: [] as string[],
+    pushTypes: [...DEFAULT_GLOBAL_PUSH_TYPES] as string[],
 };
 
 /** 替身配置文件路径 (配置迁移测试用) */
@@ -58,10 +70,16 @@ export function setAdminUsers(users: string[]): void {
     fakeConfig.adminUsers = [...users];
 }
 
+/** 设置全局推送类型清单 (服务层"跟随全局"的取值来源) */
+export function setGlobalPushTypes(types: string[]): void {
+    fakeConfig.pushTypes = [...types];
+}
+
 /** 每个用例前调用: 清空内存磁盘与 mock 调用记录 */
 export function resetFakeState(): void {
     files.clear();
     fakeConfig.adminUsers = [];
+    fakeConfig.pushTypes = [...DEFAULT_GLOBAL_PUSH_TYPES];
     fakeConfigPath = undefined;
     vi.clearAllMocks();
 }

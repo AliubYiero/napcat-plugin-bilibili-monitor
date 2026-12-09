@@ -10,7 +10,7 @@
  * packages/shared/src/config.ts 的声明, 属独立于清洗实现的规格。
  */
 
-import { sanitizeConfig } from 'shared';
+import { parsePushTypes, sanitizeConfig } from 'shared';
 import { describe, expect, it } from 'vitest';
 
 /** 清洗函数在输入缺失/非法时应回填的完整默认值 */
@@ -205,6 +205,45 @@ describe('sanitizeConfig pushTypes 取值收敛', () => {
         expect(sanitizeConfig({}).pushTypes).toEqual(
             DEFAULTS.pushTypes,
         );
+    });
+});
+
+describe('parsePushTypes 清单解析', () => {
+    it('按候选项声明顺序归一', () => {
+        expect(
+            parsePushTypes(['end_stream', 'start_stream']),
+        ).toEqual(['start_stream', 'end_stream']);
+        expect(
+            parsePushTypes(['offline_area_changed', 'area_changed']),
+        ).toEqual(['area_changed', 'offline_area_changed']);
+    });
+
+    it('去重', () => {
+        expect(
+            parsePushTypes([
+                'end_stream',
+                'start_stream',
+                'end_stream',
+            ]),
+        ).toEqual(['start_stream', 'end_stream']);
+    });
+
+    it('剔除非法取值与非字符串', () => {
+        expect(
+            parsePushTypes(['bogus', 1, null, 'area_changed']),
+        ).toEqual(['area_changed']);
+    });
+
+    it('空数组合法, 与缺失严格区分', () => {
+        expect(parsePushTypes([])).toEqual([]);
+        expect(parsePushTypes(undefined)).toBeNull();
+    });
+
+    it('非数组输入视为非法/缺失, 不当成空清单', () => {
+        expect(parsePushTypes(null)).toBeNull();
+        expect(parsePushTypes('start_stream')).toBeNull();
+        expect(parsePushTypes({ 0: 'start_stream' })).toBeNull();
+        expect(parsePushTypes(7)).toBeNull();
     });
 });
 
