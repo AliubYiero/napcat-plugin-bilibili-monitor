@@ -5,11 +5,26 @@
  * 受「独立发送附图」配置 (`dynSeparateImages`) 控制, 关掉后不再追加。
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../src/core/state', async () => {
+    const { createFakePluginState } = await import(
+        '../../helpers/pluginState'
+    );
+    return { pluginState: createFakePluginState() };
+});
+
+vi.mock('../../../src/services/dyn/dynCardService', () => ({
+    renderDynCard: vi.fn(async () => null),
+}));
+
+import { pluginState } from '../../../src/core/state';
 import { buildDynCardModel } from '../../../src/services/dyn/dynCardModel';
+import { renderDynCard } from '../../../src/services/dyn/dynCardService';
 import { parseBiliDynamic } from '../../../src/services/dyn/parserService';
 import {
     buildDynCardMessages,
+    buildDynDelivery,
     buildDynMessage,
 } from '../../../src/services/dyn/pushService';
 import type { BiliDynamic } from '../../../src/store/BiliDynamic.type';
@@ -22,6 +37,10 @@ import {
     pgcMajor,
     ugcSeasonMajor,
 } from '../../helpers/dynamic';
+import {
+    fakeLogger,
+    resetFakeState,
+} from '../../helpers/pluginState';
 
 const IMAGE_BASE64 = 'AAAA';
 
@@ -38,6 +57,7 @@ function withTwoPics() {
         }),
     });
     return {
+        item,
         dyn: parseBiliDynamic(item),
         model: buildDynCardModel(item),
     };
@@ -189,6 +209,80 @@ describe('buildDynMessage 文本回退保留正文与链接', () => {
         expect(text).toContain('时长: 05:54');
         expect(text).toContain(
             'https://www.bilibili.com/video/BV1xx411c7mD',
+        );
+    });
+});
+
+describe('buildDynDelivery 卡片路径', () => {
+    /** 改卡片开关 (替身配置缺省不含该键, 与清洗后的配置等价) */
+    function setDynCard(enabled: boolean | undefined): void {
+        (pluginState.config as { dynCard?: boolean }).dynCard =
+            enabled;
+    }
+
+    beforeEach(() => {
+        resetFakeState();
+        setDynCard(undefined);
+        vi.mocked(renderDynCard).mockReset();
+        vi.mocked(renderDynCard).mockResolvedValue(null);
+    });
+
+    it('卡片开关关闭时不渲染, 回退纯文本', async () => {
+        const { item, dyn } = withTwoPics();
+
+        const messages = await buildDynDelivery(dyn, item);
+
+        expect(renderDynCard).not.toHaveBeenCalled();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toEqual(buildDynMessage(dyn));
+    });
+
+    it('渲染成功时返回「卡片消息 + 附图消息」', async () => {
+        setDynCard(true);
+        vi.mocked(renderDynCard).mockResolvedValue('IMG');
+        const { item, dyn } = withTwoPics();
+
+        const messages = await buildDynDelivery(dyn, item);
+
+        expect(renderDynCard).toHaveBeenCalledTimes(1);
+        expect(messages).toEqual(
+            buildDynCardMessages(
+                dyn,
+                buildDynCardModel(item),
+                'IMG',
+                true,
+            ),
+        );
+        for (const segment of messages[1]) {
+            expect(segment.type).toBe('image');
+        }
+    });
+
+    it('渲染返回 null 时回退纯文本, 不记投递层日志', async () => {
+        setDynCard(true);
+        const { item, dyn } = withTwoPics();
+
+        const messages = await buildDynDelivery(dyn, item);
+
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toEqual(buildDynMessage(dyn));
+        expect(fakeLogger.error).not.toHaveBeenCalled();
+    });
+
+    it('渲染抛错时回退纯文本, 按 error 级别记一次既有文案', async () => {
+        setDynCard(true);
+        const boom = new Error('boom');
+        vi.mocked(renderDynCard).mockRejectedValue(boom);
+        const { item, dyn } = withTwoPics();
+
+        const messages = await buildDynDelivery(dyn, item);
+
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toEqual(buildDynMessage(dyn));
+        expect(fakeLogger.error).toHaveBeenCalledTimes(1);
+        expect(fakeLogger.error).toHaveBeenCalledWith(
+            `(；′⌒\`) 动态卡片构建失败, 回退纯文本 (id=${dyn.id}):`,
+            boom,
         );
     });
 });

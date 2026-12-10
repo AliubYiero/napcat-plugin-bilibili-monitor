@@ -15,6 +15,10 @@ vi.mock('../../../src/core/state', async () => {
     return { pluginState: createFakePluginState() };
 });
 
+vi.mock('../../../src/services/dyn/dynCardService', () => ({
+    renderDynCard: vi.fn(async () => null),
+}));
+
 vi.mock('../../../src/utils/messageSend', async () => {
     const actual = await vi.importActual<
         typeof import('../../../src/utils/messageSend')
@@ -26,7 +30,9 @@ vi.mock('../../../src/utils/messageSend', async () => {
 });
 
 import type { CollectionArchive } from '../../../src/api/collectionApi';
+import { pluginState } from '../../../src/core/state';
 import { pushArchiveToTargets } from '../../../src/services/collection/pushService';
+import { renderDynCard } from '../../../src/services/dyn/dynCardService';
 import {
     hasVideoPushed,
     rememberVideoPushed,
@@ -63,9 +69,17 @@ function sentSessionKeys(): string[] {
         );
 }
 
+/** 改卡片开关 (替身配置缺省不含该键, 与清洗后的配置等价) */
+function setDynCard(enabled: boolean | undefined): void {
+    (pluginState.config as { dynCard?: boolean }).dynCard = enabled;
+}
+
 beforeEach(() => {
     resetFakeState();
     resetVideoDedupe();
+    setDynCard(undefined);
+    vi.mocked(renderDynCard).mockReset();
+    vi.mocked(renderDynCard).mockResolvedValue(null);
     vi.mocked(sendReplyByToInfo).mockReset();
     vi.mocked(sendReplyByToInfo).mockResolvedValue(true);
 });
@@ -143,5 +157,64 @@ describe('pushArchiveToTargets 逐会话去重', () => {
         expect(
             hasVideoPushed(sessionKeyOf('group', '100'), BVID),
         ).toBe(false);
+    });
+});
+
+describe('pushArchiveToTargets 卡片路径', () => {
+    /** 第一个目标实际收到的消息 (文本段或卡片消息段数组) */
+    function firstMessage(): any {
+        return vi.mocked(sendReplyByToInfo).mock.calls[0][2];
+    }
+
+    it('渲染成功时发送「文本 + 卡片图」两段', async () => {
+        setDynCard(true);
+        vi.mocked(renderDynCard).mockResolvedValue('IMG');
+
+        const sent = await pushArchiveToTargets(
+            ARCHIVE,
+            'UP',
+            MID,
+            '',
+            [...TARGETS],
+        );
+
+        expect(sent).toBe(2);
+        expect(renderDynCard).toHaveBeenCalledTimes(1);
+        const message = firstMessage();
+        expect(message).toHaveLength(2);
+        expect(message[0].type).toBe('text');
+        expect(message[1]).toEqual({
+            type: 'image',
+            data: { file: 'base64://IMG' },
+        });
+    });
+
+    it('渲染失败时回退纯文本, 一张卡片只渲染一次', async () => {
+        setDynCard(true);
+        vi.mocked(renderDynCard).mockResolvedValue(null);
+
+        const sent = await pushArchiveToTargets(
+            ARCHIVE,
+            'UP',
+            MID,
+            '',
+            [...TARGETS],
+        );
+
+        expect(sent).toBe(2);
+        expect(renderDynCard).toHaveBeenCalledTimes(1);
+        const message = firstMessage();
+        expect(message.type).toBe('text');
+        expect(message.data.text).toContain('稿件标题');
+    });
+
+    it('卡片开关关闭时不渲染', async () => {
+        setDynCard(false);
+
+        await pushArchiveToTargets(ARCHIVE, 'UP', MID, '', [
+            TARGETS[0],
+        ]);
+
+        expect(renderDynCard).not.toHaveBeenCalled();
     });
 });

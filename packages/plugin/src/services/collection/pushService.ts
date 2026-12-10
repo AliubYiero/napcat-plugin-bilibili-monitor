@@ -18,7 +18,11 @@ import {
     createTextMessage,
     sendReplyByToInfo,
 } from '../../utils/messageSend';
-import { buildArchiveCardModel } from '../dyn/dynCardModel';
+import { deliverCard, isDynCardEnabled } from '../cardDelivery';
+import {
+    buildArchiveCardModel,
+    type DynCardModel,
+} from '../dyn/dynCardModel';
 import { renderDynCard } from '../dyn/dynCardService';
 import {
     hasVideoPushed,
@@ -31,6 +35,21 @@ import {
     toArchiveCardInput,
 } from './archive';
 
+/** 用已构建的模型组装卡片消息 (投递路径复用同一次构建) */
+function buildArchiveCardMessage(
+    model: DynCardModel,
+    archive: CollectionArchive,
+    imageBase64: string,
+): OB11PostSendMsg['message'] {
+    const lines = [model.headline];
+    const url = archiveUrl(archive.bvid);
+    if (url) lines.push(url);
+    return [
+        createTextMessage(lines.join('\n')),
+        createImageMessage(`base64://${imageBase64}`),
+    ];
+}
+
 /** 卡片消息: 首行 (时间 + 作者 + 动作) + 链接 + 卡片图 */
 export function buildArchiveCardMessages(
     archive: CollectionArchive,
@@ -39,16 +58,13 @@ export function buildArchiveCardMessages(
     avatar: string,
     imageBase64: string,
 ): OB11PostSendMsg['message'] {
-    const card = buildArchiveCardModel(
-        toArchiveCardInput(archive, uname, mid, avatar),
+    return buildArchiveCardMessage(
+        buildArchiveCardModel(
+            toArchiveCardInput(archive, uname, mid, avatar),
+        ),
+        archive,
+        imageBase64,
     );
-    const lines = [card.headline];
-    const url = archiveUrl(archive.bvid);
-    if (url) lines.push(url);
-    return [
-        createTextMessage(lines.join('\n')),
-        createImageMessage(`base64://${imageBase64}`),
-    ];
 }
 
 /**
@@ -62,31 +78,32 @@ async function buildArchiveDelivery(
     mid: string,
     avatar: string,
 ): Promise<OB11PostSendMsg['message'] | null> {
-    if (pluginState.config.dynCard === true) {
-        try {
-            const card = buildArchiveCardModel(
+    // 模型在 render 里构建、withCard 复用同一次构建;
+    // 开关关闭时连模型都不建
+    let model: DynCardModel | null = null;
+
+    const delivered = await deliverCard({
+        label: '合集稿件卡片',
+        enabled: isDynCardEnabled(),
+        logLevel: 'warn',
+        logMessage: `(；′⌒\`) 合集稿件卡片构建失败, 回退纯文本 (bvid=${archive.bvid})`,
+        render: async () => {
+            model = buildArchiveCardModel(
                 toArchiveCardInput(archive, uname, mid, avatar),
             );
-            const image = await renderDynCard(card);
-            if (image) {
-                return buildArchiveCardMessages(
-                    archive,
-                    uname,
-                    mid,
-                    avatar,
-                    image,
-                );
-            }
-        } catch (err) {
-            pluginState.logger.warn(
-                `(；′⌒\`) 合集稿件卡片构建失败, 回退纯文本 (bvid=${archive.bvid}):`,
-                err,
-            );
-        }
-    }
-    return createTextMessage(
-        buildArchiveMessageText(archive, uname, mid),
-    );
+            return renderDynCard(model);
+        },
+        withCard: (image) =>
+            model
+                ? [buildArchiveCardMessage(model, archive, image)]
+                : [],
+        fallback: () => [
+            createTextMessage(
+                buildArchiveMessageText(archive, uname, mid),
+            ),
+        ],
+    });
+    return delivered?.[0] ?? null;
 }
 
 /**

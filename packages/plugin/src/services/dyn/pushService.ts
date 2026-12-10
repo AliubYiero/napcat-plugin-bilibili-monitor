@@ -31,6 +31,11 @@ import {
     sendReplyByToInfo,
 } from '../../utils/messageSend';
 import {
+    deliverCard,
+    isDynCardEnabled,
+    isDynSeparateImagesEnabled,
+} from '../cardDelivery';
+import {
     isOwnershipCoveredForTarget,
     isVideoInMonitoredList,
     OWNERSHIP_MISS,
@@ -233,28 +238,36 @@ export async function buildDynDelivery(
     dyn: ParsedDyn,
     item: BiliDynamic | null = null,
 ): Promise<OB11PostSendMsg['message'][]> {
-    if (item && pluginState.config.dynCard === true) {
-        try {
-            const model = buildDynCardModel(item);
-            const imageBase64 = await renderDynCard(model);
-            if (imageBase64) {
-                return buildDynCardMessages(
-                    dyn,
-                    model,
-                    imageBase64,
-                    pluginState.config.dynSeparateImages !== false,
-                );
-            }
-        } catch (err) {
-            pluginState.logger.error(
-                `(；′⌒\`) 动态卡片构建失败, 回退纯文本 (id=${dyn.id}):`,
-                err,
-            );
-        }
-    }
+    const fallback = (): OB11PostSendMsg['message'][] => {
+        const text = buildDynMessage(dyn);
+        return text ? [text] : [];
+    };
+    // 模型在 render 里构建、withCard 复用同一次构建;
+    // 开关关闭时连模型都不建
+    let model: DynCardModel | null = null;
 
-    const fallback = buildDynMessage(dyn);
-    return fallback ? [fallback] : [];
+    const delivered = await deliverCard({
+        label: '动态卡片',
+        enabled: item !== null && isDynCardEnabled(),
+        logLevel: 'error',
+        logMessage: `(；′⌒\`) 动态卡片构建失败, 回退纯文本 (id=${dyn.id})`,
+        render: async () => {
+            if (!item) return null;
+            model = buildDynCardModel(item);
+            return renderDynCard(model);
+        },
+        withCard: (image) =>
+            model
+                ? buildDynCardMessages(
+                      dyn,
+                      model,
+                      image,
+                      isDynSeparateImagesEnabled(),
+                  )
+                : [],
+        fallback,
+    });
+    return delivered ?? [];
 }
 
 /**

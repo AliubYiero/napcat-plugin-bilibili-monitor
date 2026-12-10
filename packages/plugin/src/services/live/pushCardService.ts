@@ -25,6 +25,7 @@ import {
     formatTime,
     roomUrl,
 } from '../../utils/format';
+import { deliverCard } from '../cardDelivery';
 import {
     FRAGMENT_RENDER_TIMEOUT_MS,
     type FragmentMarkup,
@@ -162,35 +163,51 @@ export async function buildPushCardMessage(
             fallbackUname,
         );
 
-        // 渲染卡片片段为图片（宽度由 CSS 自适应，长标题由省略号截断）
-        const result = await fragmentRenderService.renderFragment(
-            buildCardMarkup(config),
-            {
-                width: CARD_RENDER_VIEWPORT.width,
-                height: CARD_RENDER_VIEWPORT.height,
-                timeoutMs: FRAGMENT_RENDER_TIMEOUT_MS,
+        // 渲染卡片片段为图片（宽度由 CSS 自适应，长标题由省略号截断），
+        // 失败时交给调用方回退纯文本
+        const delivered = await deliverCard({
+            label: '推送卡片',
+            // 直播推送没有卡片开关, 恒走卡片路径
+            enabled: true,
+            logLevel: 'debug',
+            logMessage: '生成推送卡片出错, 回退纯文本',
+            render: async () => {
+                const result =
+                    await fragmentRenderService.renderFragment(
+                        buildCardMarkup(config),
+                        {
+                            width: CARD_RENDER_VIEWPORT.width,
+                            height: CARD_RENDER_VIEWPORT.height,
+                            timeoutMs: FRAGMENT_RENDER_TIMEOUT_MS,
+                        },
+                    );
+                if (!result.success || !result.imageBase64) {
+                    pluginState.logger.debug(
+                        `卡片渲染失败, 回退纯文本: ${result.message ?? '未知原因'}`,
+                    );
+                    return null;
+                }
+                return result.imageBase64;
             },
-        );
-        if (!result.success || !result.imageBase64) {
-            pluginState.logger.debug(
-                `卡片渲染失败, 回退纯文本: ${result.message ?? '未知原因'}`,
-            );
-            return null;
-        }
-
-        // 组装三段式消息：第一行文本 / 纯链接/ 图片
-        return [
-            {
-                type: 'text' as OB11MessageDataType.text,
-                data: {
-                    text: `${firstLine}\n${roomUrl(config.roomId)}`,
-                },
-            },
-            {
-                type: 'image' as OB11MessageDataType.image,
-                data: { file: `base64://${result.imageBase64}` },
-            },
-        ];
+            // 组装三段式消息：第一行文本 / 纯链接/ 图片
+            withCard: (image) => [
+                [
+                    {
+                        type: 'text' as OB11MessageDataType.text,
+                        data: {
+                            text: `${firstLine}\n${roomUrl(config.roomId)}`,
+                        },
+                    },
+                    {
+                        type: 'image' as OB11MessageDataType.image,
+                        data: { file: `base64://${image}` },
+                    },
+                ],
+            ],
+            // 卡片不可用时由 buildChangeMessage 用 renderTextMessage 回退
+            fallback: () => null,
+        });
+        return delivered?.[0] ?? null;
     } catch (err) {
         pluginState.logger.debug(
             '生成推送卡片出错, 回退纯文本:',
