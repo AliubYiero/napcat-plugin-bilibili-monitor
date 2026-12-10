@@ -24,7 +24,6 @@ import { biliLiveStoreService } from '../services/live/storeService';
 import { isLimitValue } from '../services/monitorTargets';
 import { BiliCollectionMonitorStore } from '../store/biliCollectionMonitorStore';
 import { sendReply } from '../utils/messageSend';
-import { toInfoFromEvent } from './live/utils';
 
 /** 单个 kind 的文案与计数口径 */
 interface MaxCommandSpec {
@@ -172,7 +171,7 @@ export function createMaxHandler(
     };
 
     return async (ctx, event, commands, role) => {
-        const toInfo = toInfoFromEvent(event);
+        const toInfo = role.from;
         const [firstArg, secondArg, thirdArg] = commands;
 
         // 无参数 → 查看模式

@@ -1,6 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { biliDynamicStoreService } from '../../services/dyn/storeService';
 
 /**
@@ -8,8 +8,9 @@ import { biliDynamicStoreService } from '../../services/dyn/storeService';
  */
 export const latestDynHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
     const [uid] = commands;
     if (!uid) {
@@ -17,8 +18,5 @@ export const latestDynHandler = async (
         return;
     }
 
-    await biliDynamicStoreService.latest(
-        uid,
-        sessionRefFromEvent(event),
-    );
+    await biliDynamicStoreService.latest(uid, userRole.from);
 };

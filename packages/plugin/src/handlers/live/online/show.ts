@@ -11,18 +11,19 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import type { UserRole } from '../../../core/admin';
 import { buildOnlineChartSummaryText } from '../../../services/live/onlineChartService';
 import { biliOnlineMonitorService } from '../../../services/live/onlineMonitorService';
 import { liveSessionService } from '../../../services/live/sessionService';
 import { sendReplyByToInfo } from '../../../utils/messageSend';
-import { toInfoFromEvent } from '../utils';
 
 export const showOnlineHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
-    const toInfo = toInfoFromEvent(event);
+    const toInfo = userRole.from;
     const [uidArg] = commands;
 
     // 解析目标主播：带 uid 直接用; 无参时要求当前会话仅 1 个监听对象

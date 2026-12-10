@@ -12,7 +12,7 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { isFollowFeedMode } from '../../services/dyn/dynMode';
 import { healthSnapshot } from '../../services/health/healthSnapshot';
 import { sessionConfigService } from '../../services/sessionConfigService';
@@ -24,6 +24,8 @@ import { sendReply } from '../../utils/messageSend';
 export const dynAllOnHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ): Promise<void> => {
     if (!isFollowFeedMode()) {
         await sendReply(
@@ -44,7 +46,7 @@ export const dynAllOnHandler = async (
         return;
     }
 
-    const session = sessionRefFromEvent(event);
+    const session = userRole.from;
     if (
         sessionConfigService.isDynAllEnabled(session.id, session.type)
     ) {
@@ -74,8 +76,10 @@ export const dynAllOnHandler = async (
 export const dynAllOffHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ): Promise<void> => {
-    const session = sessionRefFromEvent(event);
+    const session = userRole.from;
     if (
         !sessionConfigService.isDynAllEnabled(
             session.id,
@@ -102,8 +106,10 @@ export const dynAllOffHandler = async (
 export const dynAllStatusHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ): Promise<void> => {
-    const session = sessionRefFromEvent(event);
+    const session = userRole.from;
     const enabled = sessionConfigService.isDynAllEnabled(
         session.id,
         session.type,

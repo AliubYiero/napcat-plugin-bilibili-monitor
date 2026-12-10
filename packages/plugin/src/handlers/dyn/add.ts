@@ -1,6 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { addDynMonitors } from '../../services/dyn/writeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
@@ -9,8 +9,9 @@ import { sendReplyByToInfo } from '../../utils/messageSend';
  */
 export const addDynHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
     const [uid] = commands;
     if (!uid) {
@@ -18,7 +19,7 @@ export const addDynHandler = async (
         return;
     }
 
-    const target = sessionRefFromEvent(event);
+    const target = userRole.from;
     const results = await addDynMonitors({
         uid,
         targets: [target],

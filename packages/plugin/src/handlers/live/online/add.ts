@@ -1,7 +1,7 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import type { UserRole } from '../../../core/admin';
 import { biliOnlineMonitorService } from '../../../services/live/onlineMonitorService';
-import { toInfoFromEvent } from '../utils';
 
 /**
  * 添加主播到同接数监听列表
@@ -9,8 +9,9 @@ import { toInfoFromEvent } from '../utils';
  */
 export const addOnlineHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
     const [uid] = commands;
     if (!uid) {
@@ -18,5 +19,5 @@ export const addOnlineHandler = async (
         return;
     }
 
-    await biliOnlineMonitorService.add(uid, toInfoFromEvent(event));
+    await biliOnlineMonitorService.add(uid, userRole.from);
 };

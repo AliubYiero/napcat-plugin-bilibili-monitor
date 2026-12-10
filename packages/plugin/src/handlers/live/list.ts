@@ -1,6 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { biliLiveStoreService } from '../../services/live/storeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
@@ -9,9 +9,11 @@ import { sendReplyByToInfo } from '../../utils/messageSend';
  */
 export const listLiveHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ) => {
-    const toInfo = sessionRefFromEvent(event);
+    const toInfo = userRole.from;
 
     const monitors = biliLiveStoreService.list(toInfo);
     if (monitors.length === 0) {

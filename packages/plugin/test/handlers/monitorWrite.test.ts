@@ -35,6 +35,7 @@ vi.mock('../../src/utils/messageSend', () => ({
     sendReplyByToInfo: sendMock,
 }));
 
+import type { UserRole } from '../../src/core/admin';
 import { addDynHandler } from '../../src/handlers/dyn/add';
 import { removeDynHandler } from '../../src/handlers/dyn/remove';
 import { addLiveHandler } from '../../src/handlers/live/add';
@@ -47,6 +48,11 @@ const event = {
     user_id: 1,
 } as never;
 const TARGET = { id: '100', type: 'group' };
+const ROLE: UserRole = {
+    userId: '1',
+    role: 'admin',
+    from: { id: '100', type: 'group' },
+};
 
 beforeEach(() => {
     addLiveMock.mockReset();
@@ -67,7 +73,7 @@ describe('指令回执', () => {
             },
         ]);
 
-        await addLiveHandler(ctx, event, ['1']);
+        await addLiveHandler(ctx, event, ['1'], ROLE);
 
         expect(addLiveMock).toHaveBeenCalledWith(
             { uid: '1', targets: [TARGET] },
@@ -89,7 +95,7 @@ describe('指令回执', () => {
             message: '未找到主播「小栎」(1) 的监听信息, 移除失败',
         });
 
-        await removeLiveHandler(ctx, event, ['1']);
+        await removeLiveHandler(ctx, event, ['1'], ROLE);
 
         expect(removeLiveMock).toHaveBeenCalledWith('1', TARGET);
         expect(sendMock).toHaveBeenCalledWith(
@@ -109,7 +115,7 @@ describe('指令回执', () => {
             },
         ]);
 
-        await addDynHandler(ctx, event, ['1']);
+        await addDynHandler(ctx, event, ['1'], ROLE);
 
         expect(addDynMock).toHaveBeenCalledWith({
             uid: '1',
@@ -130,7 +136,7 @@ describe('指令回执', () => {
             message: '已停止监听主播「UP」(1) 的动态',
         });
 
-        await removeDynHandler(ctx, event, ['1']);
+        await removeDynHandler(ctx, event, ['1'], ROLE);
 
         expect(removeDynMock).toHaveBeenCalledWith('1', TARGET);
         expect(sendMock).toHaveBeenCalledWith(
@@ -141,8 +147,8 @@ describe('指令回执', () => {
     });
 
     it('缺少 uid 时不发送任何消息', async () => {
-        await addLiveHandler(ctx, event, []);
-        await addDynHandler(ctx, event, []);
+        await addLiveHandler(ctx, event, [], ROLE);
+        await addDynHandler(ctx, event, [], ROLE);
 
         expect(sendMock).not.toHaveBeenCalled();
     });

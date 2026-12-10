@@ -28,7 +28,6 @@ import { healthSnapshot } from './health/healthSnapshot';
 import {
     getLimit,
     LIMIT_DEFAULTS,
-    LIMIT_KINDS,
     LIMIT_MAX,
     LIMIT_MIN,
 } from './limitService';

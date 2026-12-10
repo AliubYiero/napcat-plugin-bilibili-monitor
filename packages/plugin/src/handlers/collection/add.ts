@@ -15,16 +15,21 @@ import type {
     AddCollectionMonitorRequest,
     CollectionKind,
     MonitorTargetInput,
+    SessionRef,
 } from 'shared';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { addCollectionMonitors } from '../../services/collection/writeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
-/** 从消息事件推导当前会话 */
+/**
+ * 会话身份 -> 监听目标
+ *
+ * 会话身份由分发层推导, 这里只做命名与类型收窄。
+ */
 export function currentCollectionTarget(
-    event: OB11Message,
+    session: SessionRef,
 ): MonitorTargetInput {
-    return sessionRefFromEvent(event);
+    return session;
 }
 
 /** 用法说明 */
@@ -56,10 +61,11 @@ function parseAddArgs(
 /** 处理合集监听添加 */
 export const addCollectionHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
-    const target = currentCollectionTarget(event);
+    const target = currentCollectionTarget(userRole.from);
     const request = parseAddArgs(commands, target);
     if (!request) {
         await sendReplyByToInfo(ctx, target, COLLECTION_ADD_USAGE);

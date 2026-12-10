@@ -1,19 +1,4 @@
-import type { OB11Message } from 'napcat-types/napcat-onebot';
-import { sessionRefFromEvent } from '../../core/session';
-import type {
-    BiliLiveMonitor,
-    BiliLiveMonitorToInfo,
-} from '../../store/biliLiveMonitorStore';
-
-/**
- * 从消息事件构造会话推送目标信息
- * 群聊取群号, 私聊取发送者 QQ 号
- */
-export function toInfoFromEvent(
-    event: OB11Message,
-): BiliLiveMonitorToInfo {
-    return sessionRefFromEvent(event);
-}
+import type { BiliLiveMonitor } from '../../store/biliLiveMonitorStore';
 
 /** 无参快捷指令的解析结果: 命中唯一主播, 或需回给用户的提示文案 */
 export type SoleLiveMonitorResolution =

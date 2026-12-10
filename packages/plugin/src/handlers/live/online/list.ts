@@ -1,18 +1,20 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import type { UserRole } from '../../../core/admin';
 import { biliOnlineMonitorService } from '../../../services/live/onlineMonitorService';
 import { BiliLiveRoomStore } from '../../../store/biliLiveRoomStore';
 import { sendReplyByToInfo } from '../../../utils/messageSend';
-import { toInfoFromEvent } from '../utils';
 
 /**
  * 查看当前会话正在监听同接数的主播列表
  */
 export const listOnlineHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ) => {
-    const toInfo = toInfoFromEvent(event);
+    const toInfo = userRole.from;
 
     const monitors = biliOnlineMonitorService.list(toInfo);
     if (monitors.length === 0) {

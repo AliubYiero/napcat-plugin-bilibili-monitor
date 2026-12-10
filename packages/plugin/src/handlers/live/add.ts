@@ -1,6 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { sessionRefFromEvent } from '../../core/session';
+import type { UserRole } from '../../core/admin';
 import { addLiveMonitors } from '../../services/live/writeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
@@ -11,8 +11,9 @@ import { sendReplyByToInfo } from '../../utils/messageSend';
  */
 export const addLiveHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
     // 获取参数, 直播间号
     const [uid] = commands;
@@ -21,7 +22,7 @@ export const addLiveHandler = async (
         return;
     }
 
-    const target = sessionRefFromEvent(event);
+    const target = userRole.from;
     const results = await addLiveMonitors(
         { uid, targets: [target] },
         { pushStartStream: true },

@@ -8,6 +8,7 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
 import type { CollectionKind } from 'shared';
+import type { UserRole } from '../../core/admin';
 import { removeCollectionMonitor } from '../../services/collection/writeService';
 import { BiliCollectionMonitorStore } from '../../store/biliCollectionMonitorStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
@@ -29,10 +30,11 @@ function parseKind(value: string | undefined): CollectionKind | null {
 /** 处理合集监听移除 */
 export const removeCollectionHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => {
-    const target = currentCollectionTarget(event);
+    const target = currentCollectionTarget(userRole.from);
     const [listId, kindArg] = commands;
     if (!listId) {
         await sendReplyByToInfo(ctx, target, COLLECTION_REMOVE_USAGE);

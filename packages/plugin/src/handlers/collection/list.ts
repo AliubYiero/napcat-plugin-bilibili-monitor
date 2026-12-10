@@ -6,6 +6,7 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import type { UserRole } from '../../core/admin';
 import {
     collectionKey,
     getCollectionHealth,
@@ -19,9 +20,11 @@ import { currentCollectionTarget } from './add';
 /** 处理合集监听列表 */
 export const listCollectionHandler = async (
     ctx: NapCatPluginContext,
-    event: OB11Message,
+    _event: OB11Message,
+    _commands: string[],
+    userRole: UserRole,
 ) => {
-    const target = currentCollectionTarget(event);
+    const target = currentCollectionTarget(userRole.from);
     const monitors =
         BiliCollectionMonitorStore.getInstance().listForTarget(
             target,
