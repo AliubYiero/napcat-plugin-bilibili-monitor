@@ -312,10 +312,3 @@ export async function getMonitorHealth(
         render,
     };
 }
-
-/** 是否为本插件支持的上限类别 */
-export function isMonitorLimitKind(
-    value: unknown,
-): value is MonitorLimitKind {
-    return LIMIT_KINDS.includes(value as MonitorLimitKind);
-}

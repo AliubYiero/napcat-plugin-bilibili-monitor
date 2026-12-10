@@ -145,9 +145,3 @@ export function removeMonitorLimit(
     );
     return result(target, true, '已恢复默认上限');
 }
-
-/** 上限常量 (供路由校验复用) */
-export const MONITOR_LIMIT_RANGE = {
-    min: LIMIT_MIN,
-    max: LIMIT_MAX,
-} as const;

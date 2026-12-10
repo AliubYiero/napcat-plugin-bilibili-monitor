@@ -83,12 +83,12 @@ export async function deliverCard(
     return options.fallback();
 }
 
-/** 动态卡片开关 (dynCard): 严格开启才走卡片, 与清洗后的配置等价 */
+/** 动态卡片开关 (dynCard): 默认值由 FIELDS 清洗时补齐 */
 export function isDynCardEnabled(): boolean {
-    return pluginState.config.dynCard === true;
+    return pluginState.config.dynCard;
 }
 
-/** 独立发送附图 (dynSeparateImages): 未配置按开启处理 */
+/** 独立发送附图 (dynSeparateImages): 默认值由 FIELDS 清洗时补齐 */
 export function isDynSeparateImagesEnabled(): boolean {
-    return pluginState.config.dynSeparateImages !== false;
+    return pluginState.config.dynSeparateImages;
 }

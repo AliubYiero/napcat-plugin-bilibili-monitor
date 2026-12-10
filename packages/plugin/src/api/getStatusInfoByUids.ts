@@ -61,7 +61,7 @@ export interface RoomStatusInfo {
 export async function api_getStatusInfoByUids(
     roomIds: string[],
 ): Promise<RoomBaseInfoResponse> {
-    if (roomIds.length >= 100) {
+    if (roomIds.length > 100) {
         throw new Error('批量请求最多请求 100 个房间号');
     }
 

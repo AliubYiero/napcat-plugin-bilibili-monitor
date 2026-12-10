@@ -172,19 +172,15 @@ describe('deliverCard 控制流', () => {
 });
 
 describe('卡片开关的取值语义', () => {
-    it('dynCard 未配置时不走卡片 (与业务层严格开启一致)', () => {
+    it('dynCard 直接取清洗后的配置', () => {
+        pluginState.config.dynCard = false;
         expect(isDynCardEnabled()).toBe(false);
 
         pluginState.config.dynCard = true;
         expect(isDynCardEnabled()).toBe(true);
-
-        pluginState.config.dynCard = false;
-        expect(isDynCardEnabled()).toBe(false);
     });
 
-    it('dynSeparateImages 未配置时按开启处理', () => {
-        expect(isDynSeparateImagesEnabled()).toBe(true);
-
+    it('dynSeparateImages 直接取清洗后的配置', () => {
         pluginState.config.dynSeparateImages = false;
         expect(isDynSeparateImagesEnabled()).toBe(false);
 

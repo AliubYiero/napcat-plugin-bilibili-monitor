@@ -126,6 +126,16 @@ export async function addDynMonitors(
         );
     }
 
+    // 未登录时直接回复登录提示: 空手请求只会白打一次上游
+    const cookieStore = BiliCookieStore.getInstance();
+    if (!cookieStore.has() || cookieStore.isExpired()) {
+        return fillFailures(
+            decisions,
+            'B 站未登录或 Cookie 已失效, 请先登录后重试',
+            'login_required',
+        );
+    }
+
     try {
         const response = await api_getDynamicFeed(uid);
         if (response.code !== 0 || !response.data?.items) {

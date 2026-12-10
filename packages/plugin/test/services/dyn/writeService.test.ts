@@ -27,6 +27,18 @@ vi.mock('../../../src/api/getDynamicFeed', () => ({
     api_getDynamicFeed: feedMock,
 }));
 
+const { cookieMock } = vi.hoisted(() => ({
+    cookieMock: {
+        has: vi.fn(() => true),
+        isExpired: vi.fn(() => false),
+        markExpired: vi.fn(),
+    },
+}));
+
+vi.mock('../../../src/store/biliCookieStore', () => ({
+    BiliCookieStore: { getInstance: () => cookieMock },
+}));
+
 vi.mock('../../../src/services/dyn/followService', () => ({
     ensureFollowed: ensureMock,
     releaseFollow: releaseMock,
@@ -72,6 +84,9 @@ beforeEach(() => {
     ensureMock.mockReset();
     releaseMock.mockReset();
     forgetMock.mockReset();
+    cookieMock.has.mockReturnValue(true);
+    cookieMock.isExpired.mockReturnValue(false);
+    cookieMock.markExpired.mockReset();
     pluginState.config.dynMonitorMode = 'perUid';
 });
 
@@ -131,6 +146,19 @@ describe('新增动态监听', () => {
         expect(results[0]?.ok).toBe(true);
         expect(monitorStore.has('1', GROUP)).toBe(true);
         expect(getDynCachedIds('1')).toEqual(['d1', 'd2']);
+    });
+
+    it('未登录 → login_required, 且不请求上游', async () => {
+        cookieMock.has.mockReturnValue(false);
+
+        const results = await addDynMonitors({
+            uid: '1',
+            targets: [GROUP],
+        });
+
+        expect(results[0]?.code).toBe('login_required');
+        expect(feedMock).not.toHaveBeenCalled();
+        expect(monitorStore.getByUid('1')).toBeUndefined();
     });
 
     it('已在监听 → duplicate, 且不请求上游', async () => {
