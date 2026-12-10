@@ -35,6 +35,10 @@ import {
 import { isFollowFeedMode } from '../dyn/dynMode';
 import { fetchAndPushUidDynamic } from '../dyn/fetchUidDynamicService';
 import { healthSnapshot } from '../health/healthSnapshot';
+import {
+    type PollRoundOutcome,
+    runPollRound,
+} from '../health/pollRound';
 import { sessionConfigService } from '../sessionConfigService';
 import { onlineSnapshotService } from './onlineSnapshotsService';
 import { buildChangeMessage } from './pushCardService';
@@ -116,18 +120,21 @@ export class BiliLivePollingService {
     /** 单个轮询周期 */
     private async tick(): Promise<void> {
         if (this.stopped) return;
-        healthSnapshot.beginPoll('live');
-        try {
-            const pollError = await this.pollOnce();
-            // 直播状态更新完成后顺带采集同接快照（跟随轮询节拍, 无独立定时器）
-            await this.captureOnlineSnapshots();
-            healthSnapshot.completePoll('live', pollError);
-        } catch (err) {
-            healthSnapshot.failPoll('live', err);
-            pluginState.logger.error('轮询执行出错:', err);
-        } finally {
-            this.scheduleNext();
-        }
+        const delay = await runPollRound({
+            kind: 'live',
+            work: async () => {
+                const outcome = await this.pollOnce();
+                // 直播状态更新完成后顺带采集同接快照（跟随轮询节拍, 无独立定时器）
+                // 状态落定在采集之后
+                await this.captureOnlineSnapshots();
+                return outcome;
+            },
+            nextDelayMs: () => this.pollIntervalMs(),
+            logMessage: '轮询执行出错:',
+            isStopped: () => this.stopped,
+        });
+        if (delay === null) return;
+        this.scheduleNext(delay);
     }
 
     /** 对"开播且开启同接监听"的主播串行采集同接快照（失败静默） */
@@ -140,30 +147,32 @@ export class BiliLivePollingService {
         }
     }
 
-    /** 调度下一轮（读取最新配置间隔，实现"改配置即生效"） */
-    private scheduleNext(): void {
-        if (this.stopped) return;
-        const intervalMs =
-            Math.max(
-                1,
-                pluginState.config.pollIntervalSeconds ??
-                    DEFAULT_POLL_INTERVAL,
-            ) * 1000;
-        healthSnapshot.setNextPoll('live', Date.now() + intervalMs);
-        this.timer = setTimeout(() => {
-            void this.tick();
-        }, intervalMs);
+    /** 轮询间隔（每轮读取最新配置，实现"改配置即生效"） */
+    private pollIntervalMs(): number {
+        const seconds = Math.max(
+            1,
+            pluginState.config.pollIntervalSeconds ??
+                DEFAULT_POLL_INTERVAL,
+        );
+        return seconds * 1000;
     }
 
-    /** 执行一次拉取与更新; 返回非致命批次错误 (供健康快照展示) */
-    private async pollOnce(): Promise<string | null> {
+    /** 调度下一轮（只负责定时器, 间隔由轮次协议给出） */
+    private scheduleNext(delayMs: number): void {
+        if (this.stopped) return;
+        this.timer = setTimeout(() => {
+            void this.tick();
+        }, delayMs);
+    }
+
+    /** 执行一次拉取与更新; 返回本轮结局 */
+    private async pollOnce(): Promise<PollRoundOutcome> {
         const monitors = this.liveStore.get();
         if (monitors.length === 0) {
-            healthSnapshot.markIdle('live');
             pluginState.logger.debug(
                 '当前无被监控主播，跳过本轮拉取',
             );
-            return null;
+            return { status: 'idle' };
         }
         pluginState.logger.debug(
             `开始拉取直播状态，共 ${monitors.length} 个主播`,
@@ -171,6 +180,7 @@ export class BiliLivePollingService {
 
         const uids = monitors.map((m) => m.uid);
         const errors: string[] = [];
+        let batchCount = 0;
         // 按批次请求（B站接口单次最多 100 个）
         for (
             let i = 0;
@@ -178,6 +188,7 @@ export class BiliLivePollingService {
             i += MAX_ROOM_IDS_PER_REQUEST
         ) {
             const batch = uids.slice(i, i + MAX_ROOM_IDS_PER_REQUEST);
+            batchCount += 1;
             try {
                 const response = await api_getStatusInfoByUids(batch);
                 const data = response?.data;
@@ -211,7 +222,11 @@ export class BiliLivePollingService {
                 );
             }
         }
-        return errors.length > 0 ? errors.join('; ') : null;
+        if (errors.length === 0) return { status: 'ok' };
+        if (errors.length === batchCount) {
+            return { status: 'failed', error: errors.join('; ') };
+        }
+        return { status: 'partial', errors };
     }
 
     /** 处理变化事件并推送 */

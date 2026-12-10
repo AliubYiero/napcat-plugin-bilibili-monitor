@@ -23,7 +23,7 @@ const PROBE_MARKUP: FragmentMarkup = {
     selector: '#render-probe',
 };
 
-type PollKind = 'live' | 'dyn' | 'collection';
+export type PollKind = 'live' | 'dyn' | 'collection';
 
 interface MutablePollHealth extends PollHealth {
     idle: boolean;

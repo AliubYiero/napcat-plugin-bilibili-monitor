@@ -21,6 +21,10 @@ import { sleep } from '../../utils/sleep';
 import { getDynIntervalSeconds } from '../dyn/dynMode';
 import { DYN_PUSH_INTERVAL_MS } from '../dyn/pushPacing';
 import { healthSnapshot } from '../health/healthSnapshot';
+import {
+    type PollRoundOutcome,
+    runPollRound,
+} from '../health/pollRound';
 import { checkCollectionRecord } from './checkService';
 import { CollectionFetchError } from './fetchService';
 import {
@@ -133,62 +137,54 @@ export class BiliCollectionPollingService {
     /** 单个轮询周期 */
     private async tick(): Promise<void> {
         if (this.stopped) return;
+        const delay = await runPollRound({
+            kind: 'collection',
+            work: () => this.pollOnce(),
+            nextDelayMs: () =>
+                Math.max(1, getDynIntervalSeconds()) * 1000,
+            logMessage: '合集视频轮询执行出错:',
+            isStopped: () => this.stopped,
+        });
+        if (delay === null) return;
         try {
-            healthSnapshot.beginPoll('collection');
-            const pollError = await this.pollOnce();
-            healthSnapshot.completePoll('collection', pollError);
+            this.scheduleNext(delay);
         } catch (err) {
-            healthSnapshot.failPoll('collection', err);
-            pluginState.logger.error('合集视频轮询执行出错:', err);
-        } finally {
-            try {
-                this.scheduleNext();
-            } catch (err) {
-                // 调度失败即定时链断裂: 放开 running 让下一次 start() /
-                // checkNow() 能重新拉起来, 而不是永久早退
-                this.running = false;
-                pluginState.logger.error(
-                    '合集视频轮询调度失败, 定时链已停止:',
-                    err,
-                );
-            }
+            // 调度失败即定时链断裂: 放开 running 让下一次 start() /
+            // checkNow() 能重新拉起来, 而不是永久早退
+            this.running = false;
+            pluginState.logger.error(
+                '合集视频轮询调度失败, 定时链已停止:',
+                err,
+            );
         }
     }
 
-    /** 调度下一轮（读取最新配置间隔，改配置即生效） */
-    private scheduleNext(): void {
+    /** 调度下一轮（只负责定时器, 间隔由轮次协议给出） */
+    private scheduleNext(delayMs: number): void {
         if (this.stopped) return;
-        const intervalMs =
-            Math.max(1, getDynIntervalSeconds()) * 1000;
-        healthSnapshot.setNextPoll(
-            'collection',
-            Date.now() + intervalMs,
-        );
         this.timer = setTimeout(() => {
             void this.tick();
-        }, intervalMs);
+        }, delayMs);
     }
 
-    /** 执行一轮检查; 返回非致命错误 (供健康快照展示) */
-    private async pollOnce(): Promise<string | null> {
+    /** 执行一轮检查; 返回本轮结局 */
+    private async pollOnce(): Promise<PollRoundOutcome> {
         // 未登录时不请求: 两个端点都要 Cookie, 空手请求只会喂风控
         const cookieStore = BiliCookieStore.getInstance();
         if (!cookieStore.has() || cookieStore.isExpired()) {
-            healthSnapshot.markSkipped('collection');
             pluginState.logger.warn(
                 'B 站未登录或 Cookie 已失效，跳过本轮合集视频轮询',
             );
-            return null;
+            return { status: 'skipped' };
         }
 
         const monitors = this.store.get();
         if (monitors.length === 0) {
-            healthSnapshot.markIdle('collection');
             pruneCollectionHealth(() => false);
             pluginState.logger.debug(
                 '当前无合集视频监听，跳过本轮拉取',
             );
-            return null;
+            return { status: 'idle' };
         }
 
         this.pruneHealth(monitors);
@@ -197,6 +193,7 @@ export class BiliCollectionPollingService {
         );
 
         const errors: string[] = [];
+        let checkedCount = 0;
         const now = Date.now();
 
         for (let index = 0; index < monitors.length; index += 1) {
@@ -215,22 +212,27 @@ export class BiliCollectionPollingService {
                 continue;
             }
 
-            await this.checkOne(monitor, key, errors);
+            const checked = await this.checkOne(monitor, key, errors);
+            if (checked) checkedCount += 1;
 
             const isLast = index === monitors.length - 1;
             if (!isLast) await sleep(DYN_PUSH_INTERVAL_MS);
         }
 
-        return errors.length > 0 ? errors.join('; ') : null;
+        if (errors.length === 0) return { status: 'ok' };
+        if (errors.length === checkedCount) {
+            return { status: 'failed', error: errors.join('; ') };
+        }
+        return { status: 'partial', errors };
     }
 
-    /** 检查一条记录并记健康状态 */
+    /** 检查一条记录并记健康状态; 返回本次是否真的执行了检查 */
     private async checkOne(
         monitor: BiliCollectionMonitor,
         key: string,
         errors: string[],
-    ): Promise<void> {
-        if (this.inFlight.has(key)) return;
+    ): Promise<boolean> {
+        if (this.inFlight.has(key)) return false;
         this.inFlight.add(key);
         beginCollectionCheck(key);
         try {
@@ -244,6 +246,7 @@ export class BiliCollectionPollingService {
                     `合集 ${key} 本轮推送 ${pushed} 条`,
                 );
             }
+            return true;
         } catch (err) {
             const now = Date.now();
             const state = markCollectionFailure(
@@ -267,6 +270,7 @@ export class BiliCollectionPollingService {
                     `合集 ${key} 检查失败 (第 ${state.consecutiveFailures} 次): ${detail}`,
                 );
             }
+            return true;
         } finally {
             this.inFlight.delete(key);
         }

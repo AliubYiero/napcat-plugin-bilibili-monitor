@@ -21,6 +21,10 @@ import {
 } from '../../utils/messageSend';
 import { sleep } from '../../utils/sleep';
 import { healthSnapshot } from '../health/healthSnapshot';
+import {
+    type PollRoundOutcome,
+    runPollRound,
+} from '../health/pollRound';
 import { sessionConfigService } from '../sessionConfigService';
 import { getDynIntervalSeconds, getDynMonitorMode } from './dynMode';
 import { runFollowFeedRound } from './feedService';
@@ -85,41 +89,44 @@ export class BiliDynamicPollingService {
     /** 单个轮询周期 */
     private async tick(): Promise<void> {
         if (this.stopped) return;
-        healthSnapshot.beginPoll('dyn');
-        try {
-            const pollError = await this.pollOnce();
-            healthSnapshot.completePoll('dyn', pollError);
-        } catch (err) {
-            healthSnapshot.failPoll('dyn', err);
-            pluginState.logger.error('动态轮询执行出错:', err);
-        } finally {
-            this.scheduleNext();
-        }
+        const delay = await runPollRound({
+            kind: 'dyn',
+            work: () => this.pollOnce(),
+            nextDelayMs: () => this.pollIntervalMs(),
+            logMessage: '动态轮询执行出错:',
+            isStopped: () => this.stopped,
+        });
+        if (delay === null) return;
+        this.scheduleNext(delay);
     }
 
-    /** 调度下一轮（读取最新配置间隔，改配置即生效） */
-    private scheduleNext(): void {
+    /**
+     * 轮询间隔（每轮读取最新配置，改配置即生效）
+     *
+     * 两种模式各用各的间隔: 关注流可以用很高的频率探测;
+     * 缺省值一律取 FIELDS 的默认值, 不在运行期重复书写
+     */
+    private pollIntervalMs(): number {
+        return Math.max(1, getDynIntervalSeconds()) * 1000;
+    }
+
+    /** 调度下一轮（只负责定时器, 间隔由轮次协议给出） */
+    private scheduleNext(delayMs: number): void {
         if (this.stopped) return;
-        // 两种模式各用各的间隔: 关注流可以用很高的频率探测;
-        // 缺省值一律取 FIELDS 的默认值, 不在运行期重复书写
-        const intervalMs =
-            Math.max(1, getDynIntervalSeconds()) * 1000;
-        healthSnapshot.setNextPoll('dyn', Date.now() + intervalMs);
         this.timer = setTimeout(() => {
             void this.tick();
-        }, intervalMs);
+        }, delayMs);
     }
 
-    /** 执行一次动态拉取与推送; 返回非致命错误 (供健康快照展示) */
-    private async pollOnce(): Promise<string | null> {
+    /** 执行一次动态拉取与推送; 返回本轮结局 */
+    private async pollOnce(): Promise<PollRoundOutcome> {
         // 未登录时跳过，避免无谓请求触发风控
         const cookieStore = BiliCookieStore.getInstance();
         if (!cookieStore.has() || cookieStore.isExpired()) {
-            healthSnapshot.markSkipped('dyn');
             pluginState.logger.warn(
                 'B 站未登录或 Cookie 已失效，跳过本轮动态轮询',
             );
-            return null;
+            return { status: 'skipped' };
         }
 
         if (getDynMonitorMode() === 'followFeed') {
@@ -134,7 +141,7 @@ export class BiliDynamicPollingService {
      * 从关注流模式切回来时先摘关注归属并清缓存, 否则 V1 首轮会把
      * 关注流缓存里没有的历史动态当成新动态推出去。
      */
-    private async pollPerUid(): Promise<string | null> {
+    private async pollPerUid(): Promise<PollRoundOutcome> {
         const monitors = this.dynStore.get();
         if (needsModeReconcile('perUid')) {
             reconcileToPerUid();
@@ -144,9 +151,8 @@ export class BiliDynamicPollingService {
         }
 
         if (monitors.length === 0) {
-            healthSnapshot.markIdle('dyn');
             pluginState.logger.debug('当前无动态监听，跳过本轮拉取');
-            return null;
+            return { status: 'idle' };
         }
 
         const uniqueUids = [...new Set(monitors.map((m) => m.uid))];
@@ -171,7 +177,11 @@ export class BiliDynamicPollingService {
                 );
             }
         }
-        return errors.length > 0 ? errors.join('; ') : null;
+        if (errors.length === 0) return { status: 'ok' };
+        if (errors.length === uniqueUids.length) {
+            return { status: 'failed', error: errors.join('; ') };
+        }
+        return { status: 'partial', errors };
     }
 
     /**
@@ -180,15 +190,14 @@ export class BiliDynamicPollingService {
      * 全量订阅不依赖监听列表, 因此「没有监听记录」不等于空闲:
      * 只要还有会话开着全量订阅, 这里就要继续跑。
      */
-    private async pollFollowFeed(): Promise<string | null> {
+    private async pollFollowFeed(): Promise<PollRoundOutcome> {
         const hasAllSessions =
             sessionConfigService.listDynAllSessions().length > 0;
         if (this.dynStore.get().length === 0 && !hasAllSessions) {
-            healthSnapshot.markIdle('dyn');
             pluginState.logger.debug(
                 '当前无动态监听且无全量订阅，跳过关注流检测',
             );
-            return null;
+            return { status: 'idle' };
         }
 
         // 模式对账: 建组 / 关注 / 入组 / 取基线 / 清缓存 (幂等)。
@@ -198,8 +207,9 @@ export class BiliDynamicPollingService {
             await this.reconcileFeedMode();
         }
 
+        // 关注流的一轮自吞错并写 feed 健康快照, 与 dyn 轮次状态分开
         await runFollowFeedRound(() => this.stopped);
-        return null;
+        return { status: 'ok' };
     }
 
     /** 切到关注流模式的对账 (失败只记日志与健康快照, 退避后重试) */
