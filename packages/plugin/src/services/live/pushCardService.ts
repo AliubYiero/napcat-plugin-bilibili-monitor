@@ -2,7 +2,7 @@
  * 直播推送卡片服务
  *
  * 职责：
- * 1. 从变化事件与房间存储收集卡片所需数据
+ * 1. 从变化事件与场次视图 (SessionView) 收集卡片所需数据
  * 2. 生成卡片 HTML + CSS 片段（宽度由 CSS 自适应：最小 700px，上限 1000px）
  * 3. 经浏览器渲染插件把片段截图为图片
  * 4. 组装三段式消息 [文本, 图片, 链接]；任何环节失败返回 null，
@@ -16,7 +16,6 @@ import type {
 import { pluginState } from '../../core/state';
 import type {
     BiliLiveRoomInfo,
-    BiliLiveRoomStore,
     ChangeEvent,
     ChangeType,
 } from '../../store/biliLiveRoomStore';
@@ -32,13 +31,10 @@ import {
     fragmentRenderService,
     RENDER_FONT_FAMILY,
 } from '../fragmentRenderService';
-import { calcAverageOnline } from './onlineSnapshotsService';
-
-/** 平均同接数剪切窗口（秒）：剪掉开播后前 5 分钟的预热期 */
-const ONLINE_TRIM_START_SEC = 5 * 60;
-
-/** 平均同接数尾部剪切窗口（秒）：下播全程平均去掉最后 3 分钟 */
-const ONLINE_TRIM_END_SEC = 3 * 60;
+import {
+    liveSessionService,
+    type SessionView,
+} from './sessionService';
 
 /** 直播事件类型（与渲染插件约定的枚举） */
 const LiveType = {
@@ -129,14 +125,16 @@ export function resolveLiveDisplayName(
  * 构建推送消息：优先返回三段式 [文本, 图片, 链接]，
  * 数据不足、渲染失败或异常时返回 null，由调用方回退纯文本。
  * @param fallbackUname 兜底 UP 名（监听记录里的名字）
+ * @param view 已归位的场次视图; 缺省时读一次当前场次
  */
 export async function buildPushCardMessage(
     event: ChangeEvent,
-    roomStore: BiliLiveRoomStore,
     fallbackUname?: string,
+    view?: SessionView,
 ): Promise<OB11PostSendMsg['message'] | null> {
     try {
-        const latest = roomStore.get(event.uid);
+        const session = view ?? liveSessionService.view(event.uid);
+        const latest = session.room;
         const old = event.oldRoomInfo;
         if (!latest && !old) return null;
 
@@ -158,11 +156,9 @@ export async function buildPushCardMessage(
         const config = collectCardConfig(
             event,
             type,
-            latest,
-            old,
+            session,
             nowSec,
             time,
-            roomStore,
             fallbackUname,
         );
 
@@ -207,20 +203,24 @@ export async function buildPushCardMessage(
 /**
  * 构建推送消息：优先渲染卡片图片，渲染失败时回退纯文本。
  * 供轮询推送与 add 立即推送等场景复用。
+ *
+ * 场次视图在本次调用开头取定, 图片与文本回退共用同一份数据,
+ * 不随渲染耗时期间存储的变化而漂移。
  */
 export async function buildChangeMessage(
     event: ChangeEvent,
-    roomStore: BiliLiveRoomStore,
     fallbackUname?: string,
+    view?: SessionView,
 ): Promise<OB11PostSendMsg['message'] | null> {
+    const session = view ?? liveSessionService.view(event.uid);
     const imageMessage = await buildPushCardMessage(
         event,
-        roomStore,
         fallbackUname,
+        session,
     );
     return (
         imageMessage ??
-        renderTextMessage(event, roomStore, fallbackUname)
+        renderTextMessage(event, session, fallbackUname)
     );
 }
 
@@ -296,10 +296,10 @@ export function renderFirstLine(
  */
 export function renderTextMessage(
     event: ChangeEvent,
-    roomStore: BiliLiveRoomStore,
+    view: SessionView,
     fallbackUname?: string,
 ): OB11PostSendMsg['message'] | null {
-    const latest = roomStore.get(event.uid);
+    const latest = view.room;
     const old = event.oldRoomInfo;
     const time = formatTime(Date.now());
     const nowSec = Math.floor(Date.now() / 1000);
@@ -363,10 +363,7 @@ export function renderTextMessage(
         }
         case 'end_stream': {
             if (!old) return null;
-            const { averageOnline } = computeOnlineStats(
-                event,
-                roomStore,
-            );
+            const averageOnline = eventAverage(view, event);
             // 重新开播触发的结束信息以新开播时间为结束时刻
             const endTimeSec = event.endTimeSec ?? nowSec;
             return [
@@ -383,10 +380,7 @@ export function renderTextMessage(
         case 'title_changed':
         case 'offline_title_changed': {
             if (!latest) return null;
-            const { averageOnline } =
-                event.type === 'title_changed'
-                    ? computeOnlineStats(event, roomStore)
-                    : { averageOnline: null };
+            const averageOnline = eventAverage(view, event);
             return [
                 firstLine,
                 // 未直播变化附加状态说明行
@@ -411,10 +405,7 @@ export function renderTextMessage(
             const _newArea = event.newValue as
                 | { parent?: string; area?: string }
                 | undefined;
-            const { averageOnline } =
-                event.type === 'area_changed'
-                    ? computeOnlineStats(event, roomStore)
-                    : { averageOnline: null };
+            const averageOnline = eventAverage(view, event);
             return [
                 firstLine,
                 // 未直播变化附加状态说明行
@@ -444,85 +435,24 @@ function onlineLine(averageOnline: number | null): string | null {
 /** 时长行（开播时间为 0 或时长异常时返回 null，以便过滤掉） */
 
 /**
- * 平均同接数显示场景
- */
-interface OnlineStatResult {
-    /** 平均同接数（取整），无可用数据时为 null（不显示） */
-    averageOnline: number | null;
-}
-
-/**
- * 计算推送所需的同接数据
+ * 事件口径的平均同接（口径本身在 sessionService, 这里只决定是否显示）
  *
- * - 改标题/改分区：取上一段直播内容区间的平均同接数
- *   （区间 = liveContents 最后一段, 由事件维护层刚补录的旧内容,
- *   右端取内容结束时刻, 不裁剪尾部）
- * - 下播：取直播全程平均（剪切开播后前 5 分钟, 并去掉最后 3 分钟）
- * - 重新开播：复用下播口径, 结束时刻为新的开播时间
- * - 无快照或剪切后无数据时 averageOnline 为 null（不显示）
+ * 只有改标题/改分区/下播/重新开播显示; 未开播的同类变化
+ * (offline_title_changed / offline_area_changed) 不显示。
  */
-function computeOnlineStats(
+function eventAverage(
+    view: SessionView,
     event: ChangeEvent,
-    roomStore: BiliLiveRoomStore,
-): OnlineStatResult {
-    const result: OnlineStatResult = { averageOnline: null };
-    const info = roomStore.get(event.uid);
-    if (!info) return result;
-
-    const snapshots = info.onlineSnapshots ?? [];
-    const contents = info.liveContents ?? [];
-
-    if (event.type === 'end_stream') {
-        // 直播全程：区间 [开播时间, 下播时间], 剪切开播预热期与结束尾部；
-        // 重新开播触发的结束信息以新开播时间为结束时刻
-        const old = event.oldRoomInfo;
-        const startTime = old?.live_time || 0;
-        if (startTime > 0 && snapshots.length > 0) {
-            result.averageOnline = calcAverageOnline(
-                snapshots,
-                startTime,
-                event.endTimeSec ?? Math.floor(Date.now() / 1000),
-                ONLINE_TRIM_START_SEC,
-                ONLINE_TRIM_END_SEC,
-            );
-        }
-        return result;
+): number | null {
+    switch (event.type) {
+        case 'end_stream':
+        case 'restart_stream':
+        case 'title_changed':
+        case 'area_changed':
+            return view.averageOnline;
+        default:
+            return null;
     }
-
-    if (event.type === 'restart_stream') {
-        // 重新开播：复用下播口径统计上一场全程, 结束时刻为新的开播时间
-        const old = event.oldRoomInfo;
-        const startTime = old?.live_time || 0;
-        const endTimeSec =
-            (event.newValue as number) ||
-            Math.floor(Date.now() / 1000);
-        if (startTime > 0 && snapshots.length > 0) {
-            result.averageOnline = calcAverageOnline(
-                snapshots,
-                startTime,
-                endTimeSec,
-                ONLINE_TRIM_START_SEC,
-                ONLINE_TRIM_END_SEC,
-            );
-        }
-        return result;
-    }
-
-    if (
-        event.type === 'title_changed' ||
-        event.type === 'area_changed'
-    ) {
-        // 上一段内容 = liveContents 最后一段（事件维护层刚补录的旧内容）
-        const last = contents[contents.length - 1];
-        if (last && snapshots.length > 0) {
-            result.averageOnline = calcAverageOnline(
-                snapshots,
-                last.startTime,
-                last.endTime,
-            );
-        }
-    }
-    return result;
 }
 
 function durationLine(
@@ -544,15 +474,15 @@ function durationLine(
 export function collectCardConfig(
     event: ChangeEvent,
     type: number,
-    latest: BiliLiveRoomInfo | undefined,
-    old: BiliLiveRoomInfo | undefined,
+    view: SessionView,
     nowSec: number,
     time: string,
-    roomStore?: BiliLiveRoomStore,
     fallbackUname?: string,
 ): CardConfig {
-    // 数据源回退链：latest 优先，缺失时回退到变更前快照 old
-    // （end_stream 时 latest 已更新为离线数据，live_time 为 0、标题可能为空）
+    // 数据源回退链：最新快照优先，缺失时回退到变更前快照 old
+    // （end_stream 时最新快照已更新为离线数据，live_time 为 0、标题可能为空）
+    const latest = view.room;
+    const old = event.oldRoomInfo;
     const avatar = latest?.avatar || old?.avatar || '';
     const cover =
         latest?.cover_from_user ||
@@ -595,14 +525,7 @@ export function collectCardConfig(
     }
 
     // 同接数据（改标题/改分区/下播, 以及重新开播取上一场全程平均）
-    const { averageOnline } =
-        roomStore &&
-        (type === LiveType.CHANGE_LIVE_TITLE ||
-            type === LiveType.CHANGE_LIVE_PARTITION ||
-            type === LiveType.STOP_LIVE ||
-            type === LiveType.RESTART_LIVE)
-            ? computeOnlineStats(event, roomStore)
-            : { averageOnline: null };
+    const averageOnline = eventAverage(view, event);
 
     return {
         roomId,

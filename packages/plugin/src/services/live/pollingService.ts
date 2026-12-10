@@ -22,7 +22,6 @@ import {
     type BiliLiveMonitorToInfo,
 } from '../../store/biliLiveMonitorStore';
 import {
-    type BiliLiveContent,
     BiliLiveRoomStore,
     type ChangeEvent,
     mapToRoomInfo,
@@ -37,12 +36,12 @@ import { isFollowFeedMode } from '../dyn/dynMode';
 import { fetchAndPushUidDynamic } from '../dyn/fetchUidDynamicService';
 import { healthSnapshot } from '../health/healthSnapshot';
 import { sessionConfigService } from '../sessionConfigService';
-import {
-    buildOnlineChartImageMessage,
-    type OnlineChartData,
-} from './onlineChartService';
 import { onlineSnapshotService } from './onlineSnapshotsService';
 import { buildChangeMessage } from './pushCardService';
+import {
+    liveSessionService,
+    type SessionView,
+} from './sessionService';
 
 /** B站接口单次最大请求房间数 */
 const MAX_ROOM_IDS_PER_REQUEST = 100;
@@ -223,12 +222,13 @@ export class BiliLivePollingService {
                 `收到直播间变化事件: uid=${uid}, type=${type}`,
             );
 
-            // 同接监听的运行时数据维护（先于推送, 供推送读取计算）
-            this.maintainOnlineRuntimeData(event);
+            // 场次事实先同步归位 (补录旧内容段/清场/首采),
+            // 后续异步渲染只读这份 view, 不再反向读存储
+            const view = liveSessionService.noteChange(event);
 
             // 重新开播: 独立处理（先推结束信息, 再推重新开播卡片）
             if (event.type === 'restart_stream') {
-                await this.handleRestart(event);
+                await this.handleRestart(event, view);
                 return;
             }
 
@@ -251,13 +251,14 @@ export class BiliLivePollingService {
                         event,
                         monitor,
                         targets,
+                        view,
                     );
                 }
             } finally {
                 // 下播清场无条件执行: 不随有无目标、勾没勾下播而变,
                 // 否则别人要看的图表会缺数据、状态页会残留上一场同接数
                 if (event.type === 'end_stream') {
-                    this.roomStore.clearRuntimeData(uid);
+                    liveSessionService.close(uid);
                 }
             }
         } catch (err) {
@@ -275,6 +276,7 @@ export class BiliLivePollingService {
         event: ChangeEvent,
         monitor: BiliLiveMonitor,
         targets: BiliLiveMonitorToInfo[],
+        view: SessionView,
     ): Promise<void> {
         const { uid, type } = event;
 
@@ -288,8 +290,8 @@ export class BiliLivePollingService {
         // 兜底名取监听记录里的名字, 上游快照没给名字时仍能显示 UP 名
         const message = await buildChangeMessage(
             event,
-            this.roomStore,
             monitor.uname,
+            view,
         );
         if (!message) {
             pluginState.logger.debug(
@@ -379,7 +381,7 @@ export class BiliLivePollingService {
      *    （时长/同接平均的结束时刻取新开播时间）
      * 2. 推送本场同接变化图表
      * 3. 在清理前构建重新开播卡片（同接数统计需要上一场快照）
-     * 4. 清理旧场运行时数据（快照/历史/累计观众）并触发新一场首点采集
+     * 4. 开启新一场: 清旧场运行时数据并触发首点采集
      * 5. 推送重新开播卡片
      *
      * 各段推送互为独立通知, 各自捕获错误, 单段失败不影响其余;
@@ -387,7 +389,10 @@ export class BiliLivePollingService {
      * 目标 ∩ 该会话清单含 restart_stream); 目标为空时一条都不发, 但仍
      * 执行运行时清理与首点采集（否则旧场快照会残留到下一场）
      */
-    private async handleRestart(event: ChangeEvent): Promise<void> {
+    private async handleRestart(
+        event: ChangeEvent,
+        view: SessionView,
+    ): Promise<void> {
         const { uid } = event;
         const monitor = this.liveStore.getByUid(uid);
         // 整段 (结束信息 + 同接图表 + 重新开播卡) 共用这一份目标集合
@@ -411,10 +416,11 @@ export class BiliLivePollingService {
                     type: 'end_stream',
                     endTimeSec: event.newValue as number,
                 };
+                // 上一场的同接口径与结束信息一致 (右端都是新开播时间)
                 const endMessage = await buildChangeMessage(
                     endEvent,
-                    this.roomStore,
                     monitor?.uname,
+                    view,
                 );
                 if (endMessage) {
                     for (const toInfo of targets) {
@@ -441,8 +447,8 @@ export class BiliLivePollingService {
             try {
                 restartMessage = await buildChangeMessage(
                     event,
-                    this.roomStore,
                     monitor?.uname,
+                    view,
                 );
             } catch (err) {
                 pluginState.logger.error(
@@ -452,9 +458,8 @@ export class BiliLivePollingService {
             }
         }
 
-        // 4. 清理旧场运行时数据 + 触发新一场首点采集（不受门控影响）
-        this.roomStore.clearRuntimeData(uid);
-        void onlineSnapshotService.captureOnStart(uid);
+        // 4. 开启新一场: 清旧场残留并触发首点采集（不受门控影响）
+        void liveSessionService.begin(uid);
 
         // 5. 推送重新开播卡片
         if (hasTargets && restartMessage) {
@@ -481,41 +486,17 @@ export class BiliLivePollingService {
      * 仅对开启了同接监听的主播触发（快照不足 2 点时静默跳过,
      * 渲染失败也静默, 不回退文本）
      *
-     * 数据源分工：快照与内容历史取自存储（事件维护层刚补录最后一段）;
-     * 标题/分区/开播时间取变更前信息（下播后 live_time 为 0,
-     * restart 时存储顶层字段已是新场）
+     * 图表数据的组装在 sessionService (与指令链路同一份)。
      */
     private async pushOnlineChart(
         event: ChangeEvent,
         toList: BiliLiveMonitorToInfo[],
     ): Promise<void> {
         try {
-            const { uid } = event;
-            const stored = this.roomStore.get(uid);
-            if (!stored) return;
-            const old = event.oldRoomInfo;
-            const snapshots = stored.onlineSnapshots ?? [];
-            if (snapshots.length < 2) return;
-
-            const endTimeSec =
-                event.type === 'restart_stream'
-                    ? (event.newValue as number)
-                    : event.endTimeSec;
-            const data: OnlineChartData = {
-                uname: old?.uname || stored.uname,
-                liveTimeSec: old?.live_time || 0,
-                endTimeSec:
-                    endTimeSec && endTimeSec > 0
-                        ? endTimeSec
-                        : Math.floor(Date.now() / 1000),
-                title: old?.title ?? stored.title,
-                parentAreaName:
-                    old?.parent_area_name ?? stored.parent_area_name,
-                areaName: old?.area_name ?? stored.area_name,
-                liveContents: stored.liveContents ?? [],
-                onlineSnapshots: snapshots,
-            };
-            const message = await buildOnlineChartImageMessage(data);
+            const message = await liveSessionService.chart(
+                event.uid,
+                event,
+            );
             if (!message) return;
             for (const toInfo of toList) {
                 await sendReplyByToInfo(
@@ -529,109 +510,6 @@ export class BiliLivePollingService {
                 `推送同接变化图表出错 uid=${event.uid}:`,
                 err,
             );
-        }
-    }
-
-    /**
-     * 将一段直播内容记入历史，写入前与历史末条做重复检测：
-     * 同一次 updateOrAdd 可能因标题+分区同时变化触发多个事件，
-     * 各事件携带同一份 oldRoomInfo，会导致相同内容被写入多次。
-     * 判定键：title + parent_area_name + area_name + startTime 全部相同。
-     */
-    private pushLiveContentDeduped(
-        uid: string,
-        content: BiliLiveContent,
-    ): void {
-        const contents = this.roomStore.get(uid)?.liveContents ?? [];
-        const last = contents[contents.length - 1];
-        if (
-            last &&
-            last.title === content.title &&
-            last.parent_area_name === content.parent_area_name &&
-            last.area_name === content.area_name &&
-            last.startTime === content.startTime
-        ) {
-            pluginState.logger.debug(
-                `直播内容历史重复写入，跳过 uid=${uid}`,
-            );
-            return;
-        }
-        this.roomStore.pushLiveContent(uid, content);
-    }
-
-    /**
-     * 同接监听运行时数据维护：
-     * - 开播：触发首点同接采集
-     * - 直播中改标题/分区：将变更前内容记入直播内容历史
-     * - 重新开播：补录旧场最后一段内容（endTime = 新开播时间）,
-     *   清理与采集在 handleRestart 中按推送顺序处理
-     * - 下播：先把最后一段内容补录进历史（endTime = 下播时间）,
-     *   推送完成后再清空快照/历史并重置累计观众（见 afterPushCleanup）
-     */
-    private maintainOnlineRuntimeData(event: ChangeEvent): void {
-        try {
-            const nowSec = Math.floor(Date.now() / 1000);
-            const old = event.oldRoomInfo;
-
-            switch (event.type) {
-                case 'start_stream': {
-                    // 兜底清理上一场的残留（end_stream 推送未启用时不会触发清理）
-                    this.roomStore.clearRuntimeData(event.uid);
-                    void onlineSnapshotService.captureOnStart(
-                        event.uid,
-                    );
-                    break;
-                }
-                case 'title_changed':
-                case 'area_changed': {
-                    if (!old) break;
-                    this.pushLiveContentDeduped(event.uid, {
-                        title: old.title,
-                        parent_area_name: old.parent_area_name,
-                        area_name: old.area_name,
-                        startTime: old.live_time,
-                        endTime: nowSec,
-                    });
-                    break;
-                }
-                case 'restart_stream': {
-                    if (!old) break;
-                    // 上一场结束时刻 = 新开播时间（轮询间隙内的
-                    // 精确下播时刻拿不到, 取新开播时间近似）
-                    const restartEnd =
-                        (event.newValue as number) || nowSec;
-                    this.pushLiveContentDeduped(event.uid, {
-                        title: old.title,
-                        parent_area_name: old.parent_area_name,
-                        area_name: old.area_name,
-                        startTime: old.live_time,
-                        endTime: restartEnd,
-                    });
-                    break;
-                }
-                case 'end_stream': {
-                    if (!old) break;
-                    const contents =
-                        this.roomStore.get(event.uid)?.liveContents ??
-                        [];
-                    const lastEnd =
-                        contents.length > 0
-                            ? contents[contents.length - 1].endTime
-                            : old.live_time;
-                    this.pushLiveContentDeduped(event.uid, {
-                        title: old.title,
-                        parent_area_name: old.parent_area_name,
-                        area_name: old.area_name,
-                        startTime: lastEnd,
-                        endTime: nowSec,
-                    });
-                    break;
-                }
-                default:
-                    break;
-            }
-        } catch (err) {
-            pluginState.logger.warn('同接运行时数据维护出错:', err);
         }
     }
 }

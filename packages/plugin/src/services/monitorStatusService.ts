@@ -17,7 +17,6 @@ import { BiliDynMonitorStore } from '../store/biliDynMonitorStore';
 import { BiliDynRuntimeStore } from '../store/biliDynRuntimeStore';
 import { BiliLimitStore } from '../store/biliLimitStore';
 import { BiliLiveMonitorStore } from '../store/biliLiveMonitorStore';
-import { BiliLiveRoomStore } from '../store/biliLiveRoomStore';
 import {
     collectionKey,
     getCollectionHealth,
@@ -32,6 +31,7 @@ import {
     LIMIT_MAX,
     LIMIT_MIN,
 } from './limitService';
+import { liveSessionService } from './live/sessionService';
 
 /** 会话唯一键 */
 export function monitorSessionKey(
@@ -44,14 +44,14 @@ export function monitorSessionKey(
 /** 读取直播监听视图 */
 export function getLiveMonitors(): LiveMonitorView[] {
     const monitorStore = BiliLiveMonitorStore.getInstance();
-    const roomStore = BiliLiveRoomStore.getInstance();
     const nowSec = Math.floor(Date.now() / 1000);
 
     return monitorStore
         .get()
         .map((monitor): LiveMonitorView => {
-            const room = roomStore.get(monitor.uid);
-            const snapshots = room?.onlineSnapshots ?? [];
+            const view = liveSessionService.view(monitor.uid);
+            const room = view.room;
+            const snapshots = view.onlineSnapshots;
             const onlineCurrent =
                 snapshots.length > 0
                     ? snapshots[snapshots.length - 1][0]
@@ -64,8 +64,8 @@ export function getLiveMonitors(): LiveMonitorView[] {
                           0,
                       )
                     : null;
-            const liveTime = room?.live_time ?? 0;
-            const status = room?.live_status ?? 'offline';
+            const liveTime = view.startTime;
+            const status = view.isLive ? 'streaming' : 'offline';
 
             const targets: LiveTargetView[] = monitor.to.map(
                 (target) => ({
@@ -97,15 +97,13 @@ export function getLiveMonitors(): LiveMonitorView[] {
                 onlineCurrent,
                 onlinePeak,
                 targets,
-                liveContents: (room?.liveContents ?? []).map(
-                    (content) => ({
-                        title: content.title,
-                        parentAreaName: content.parent_area_name,
-                        areaName: content.area_name,
-                        startTime: content.startTime,
-                        endTime: content.endTime,
-                    }),
-                ),
+                liveContents: view.liveContents.map((content) => ({
+                    title: content.title,
+                    parentAreaName: content.parent_area_name,
+                    areaName: content.area_name,
+                    startTime: content.startTime,
+                    endTime: content.endTime,
+                })),
                 onlineSnapshots: snapshots.map(
                     (snapshot) =>
                         [snapshot[0], snapshot[1]] as [

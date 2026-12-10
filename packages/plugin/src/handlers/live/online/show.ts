@@ -11,13 +11,9 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import {
-    buildOnlineChartImageMessage,
-    buildOnlineChartSummaryText,
-    type OnlineChartData,
-} from '../../../services/live/onlineChartService';
+import { buildOnlineChartSummaryText } from '../../../services/live/onlineChartService';
 import { biliOnlineMonitorService } from '../../../services/live/onlineMonitorService';
-import { BiliLiveRoomStore } from '../../../store/biliLiveRoomStore';
+import { liveSessionService } from '../../../services/live/sessionService';
 import { sendReplyByToInfo } from '../../../utils/messageSend';
 import { toInfoFromEvent } from '../utils';
 
@@ -70,9 +66,9 @@ export const showOnlineHandler = async (
     }
 
     // 收集图表数据：直播中为 [live_time, 最新采样], 其余场景数据不足时提示
-    const roomStore = BiliLiveRoomStore.getInstance();
-    const room = roomStore.get(uid);
-    if (!room || (room.onlineSnapshots ?? []).length < 2) {
+    const view = liveSessionService.view(uid);
+    const data = liveSessionService.chartData(uid);
+    if (!data || data.onlineSnapshots.length < 2) {
         const uname =
             biliOnlineMonitorService
                 .list(toInfo)
@@ -81,26 +77,15 @@ export const showOnlineHandler = async (
             ctx,
             toInfo,
             `主播「${uname}」暂无同接采样数据` +
-                (room?.live_status === 'streaming'
+                (view.isLive
                     ? ', 开播采样需要一点时间, 请稍后再试'
                     : ', 同接数据仅在直播期间采集'),
         );
         return;
     }
 
-    const data: OnlineChartData = {
-        uname: room.uname,
-        liveTimeSec: room.live_time,
-        endTimeSec: Math.floor(Date.now() / 1000),
-        title: room.title,
-        parentAreaName: room.parent_area_name,
-        areaName: room.area_name,
-        liveContents: room.liveContents ?? [],
-        onlineSnapshots: room.onlineSnapshots ?? [],
-    };
-
     // 渲染图表, 失败回退文本摘要
-    const message = await buildOnlineChartImageMessage(data);
+    const message = await liveSessionService.chart(uid);
     if (message) {
         await sendReplyByToInfo(ctx, toInfo, message);
         return;

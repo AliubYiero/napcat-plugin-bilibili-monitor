@@ -4,10 +4,9 @@ import {
     renderFirstLine,
     renderTextMessage,
 } from '../../../src/services/live/pushCardService';
+import type { SessionView } from '../../../src/services/live/sessionService';
 import type {
     BiliLiveRoomInfo,
-    BiliLiveRoomStore,
-    BiliOnlineSnapshot,
     ChangeEvent,
 } from '../../../src/store/biliLiveRoomStore';
 import {
@@ -46,11 +45,21 @@ function roomInfo(
     };
 }
 
-/** 只实现 collectCardConfig 用到的 get(uid) */
-function fakeStore(info: BiliLiveRoomInfo): BiliLiveRoomStore {
+/** 造一份场次视图 (平均同接口径由 sessionService 算好) */
+function sessionView(
+    room: BiliLiveRoomInfo,
+    averageOnline: number | null = null,
+): SessionView {
     return {
-        get: (uid: string) => (uid === info.uid ? info : undefined),
-    } as unknown as BiliLiveRoomStore;
+        uid: room.uid,
+        room,
+        isLive: room.live_status === 'streaming',
+        startTime: room.live_time,
+        endTime: room.live_time,
+        liveContents: room.liveContents,
+        onlineSnapshots: room.onlineSnapshots,
+        averageOnline,
+    };
 }
 
 function restartEvent(old: BiliLiveRoomInfo): ChangeEvent {
@@ -69,8 +78,7 @@ describe('collectCardConfig 时长口径', () => {
         const config = collectCardConfig(
             { uid: latest.uid, type: 'start_stream' },
             START_LIVE,
-            latest,
-            undefined,
+            sessionView(latest),
             OLD_START + 60,
             formatTime((OLD_START + 60) * 1000),
         );
@@ -85,8 +93,7 @@ describe('collectCardConfig 时长口径', () => {
         const config = collectCardConfig(
             restartEvent(old),
             RESTART_LIVE,
-            latest,
-            old,
+            sessionView(latest),
             RESTART_AT + 8,
             formatTime((RESTART_AT + 8) * 1000),
         );
@@ -108,8 +115,7 @@ describe('collectCardConfig 时长口径', () => {
                 endTimeSec: RESTART_AT,
             },
             STOP_LIVE,
-            latest,
-            old,
+            sessionView(latest),
             RESTART_AT + 2,
             formatTime((RESTART_AT + 2) * 1000),
         );
@@ -129,8 +135,7 @@ describe('collectCardConfig 时长口径', () => {
         const config = collectCardConfig(
             { uid: old.uid, type: 'end_stream', oldRoomInfo: old },
             STOP_LIVE,
-            latest,
-            old,
+            sessionView(latest),
             nowSec,
             formatTime(nowSec * 1000),
         );
@@ -138,27 +143,31 @@ describe('collectCardConfig 时长口径', () => {
         expect(config.liveDuration).toBe(formatDuration(3_600));
     });
 
-    it('重新开播卡片带上一场平均同接', () => {
-        const snapshots: BiliOnlineSnapshot[] = [];
-        for (let ts = OLD_START; ts <= RESTART_AT; ts += 60) {
-            snapshots.push([100, ts]);
-        }
-        const old = roomInfo({ onlineSnapshots: snapshots });
-        const latest = roomInfo({
-            live_time: RESTART_AT,
-            onlineSnapshots: snapshots,
-        });
+    it('重新开播卡片显示场次视图里的平均同接', () => {
+        const old = roomInfo();
+        const latest = roomInfo({ live_time: RESTART_AT });
         const config = collectCardConfig(
             restartEvent(old),
             RESTART_LIVE,
-            latest,
-            old,
+            sessionView(latest, 100),
             RESTART_AT + 8,
             formatTime((RESTART_AT + 8) * 1000),
-            fakeStore(latest),
         );
 
         expect(config.averageOnline).toBe(100);
+    });
+
+    it('没有口径的事件不显示平均同接', () => {
+        const latest = roomInfo();
+        const config = collectCardConfig(
+            { uid: latest.uid, type: 'start_stream' },
+            START_LIVE,
+            sessionView(latest, 100),
+            OLD_START + 60,
+            formatTime((OLD_START + 60) * 1000),
+        );
+
+        expect(config.averageOnline).toBeNull();
     });
 });
 
@@ -168,11 +177,9 @@ describe('collectCardConfig UP 名保底', () => {
         const config = collectCardConfig(
             { uid: latest.uid, type: 'start_stream' },
             START_LIVE,
-            latest,
-            undefined,
+            sessionView(latest),
             OLD_START + 60,
             formatTime((OLD_START + 60) * 1000),
-            undefined,
             '监听记录里的名字',
         );
 
@@ -184,11 +191,9 @@ describe('collectCardConfig UP 名保底', () => {
         const config = collectCardConfig(
             { uid: latest.uid, type: 'start_stream' },
             START_LIVE,
-            latest,
-            undefined,
+            sessionView(latest),
             OLD_START + 60,
             formatTime((OLD_START + 60) * 1000),
-            undefined,
             '',
         );
 
@@ -200,11 +205,9 @@ describe('collectCardConfig UP 名保底', () => {
         const config = collectCardConfig(
             { uid: latest.uid, type: 'start_stream' },
             START_LIVE,
-            latest,
-            undefined,
+            sessionView(latest),
             OLD_START + 60,
             formatTime((OLD_START + 60) * 1000),
-            undefined,
             '监听记录里的名字',
         );
 
@@ -246,7 +249,7 @@ describe('renderFirstLine UP 名保底', () => {
         const old = roomInfo({ uname: '' });
         const message = renderTextMessage(
             { uid: old.uid, type: 'end_stream', oldRoomInfo: old },
-            fakeStore(old),
+            sessionView(old),
             '监听记录里的名字',
         );
 

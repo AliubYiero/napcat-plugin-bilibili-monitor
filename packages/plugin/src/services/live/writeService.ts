@@ -93,7 +93,6 @@ async function pushStartStreamToTarget(
     uid: string,
     target: BiliLiveMonitorToInfo,
     uname: string,
-    roomStore: BiliLiveRoomStore,
 ): Promise<void> {
     try {
         const event: ChangeEvent = {
@@ -101,11 +100,8 @@ async function pushStartStreamToTarget(
             type: 'start_stream',
             newValue: 'streaming',
         };
-        const message = await buildChangeMessage(
-            event,
-            roomStore,
-            uname,
-        );
+        // 场次视图由 sessionService 读存储现状 (刚写入的基线)
+        const message = await buildChangeMessage(event, uname);
         if (message) {
             await sendReplyByToInfo(pluginState.ctx, target, message);
         }
@@ -225,7 +221,6 @@ export async function addLiveMonitors(
                     uid,
                     target,
                     liveInfo.uname,
-                    roomStore,
                 );
             }
         }
