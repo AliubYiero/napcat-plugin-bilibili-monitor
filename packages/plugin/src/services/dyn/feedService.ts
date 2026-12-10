@@ -10,7 +10,7 @@
  *    - 逐主播推送: 只推「监听列表里且不在全量订阅会话」的目标
  *    - 全量订阅: 把本轮的关注流动态推给所有开启的会话 (普通与视频/合集
  *      各 20 条独立配额, 超出逐条告警)
- * 5. 推进基线; 不推进时把本轮刚登记的那批 id 回滚掉
+ * 5. 账本收口: 正常推进基线即提交; 其余一切路径放弃本轮登记并回滚
  *
  * 与逐主播模式的区别: 一条请求覆盖全部主播, 因此可以把检测频率提得很高。
  * 代价是筛选发生在本地 —— 关注列表里任何人的新动态都会先被拉下来。
@@ -25,14 +25,11 @@ import { sleep } from '../../utils/sleep';
 import type { OwnershipResult } from '../collection/ownershipService';
 import { healthSnapshot } from '../health/healthSnapshot';
 import { sessionConfigService } from '../sessionConfigService';
+import { FeedRoundLedger } from './feedRoundLedger';
 import { getBiliAccountUid } from './followService';
 import { type ParsedDyn, parseBiliDynamic } from './parserService';
 import { DYN_PUSH_INTERVAL_MS } from './pushPacing';
-import {
-    buildDynMessage,
-    pushDynToTargets,
-    resolveDynOwnership,
-} from './pushService';
+import { pushDynToTargets, resolveDynOwnership } from './pushService';
 import {
     addDynCachedIds,
     addDynFeedPushedIds,
@@ -251,26 +248,28 @@ export async function runFollowFeedRound(
     // 读到基线即视为就绪, 否则状态页会一直显示「对账中」
     healthSnapshot.setFeedBaselineReady(true);
 
-    // 本轮已登记的 id 与「基线是否已推进」: 分发抛错时用来撤销登记
-    let registeredIds: string[] = [];
-    let baselineAdvanced = false;
+    // 本轮账本: 登记、提交、放弃是仅有的三个动作, 不变量由账本自己守
+    const ledger = new FeedRoundLedger({
+        register: addDynFeedPushedIds,
+        unregister: removeDynFeedPushedIds,
+        saveBaseline,
+        log: (message) => pluginState.logger.info(message),
+    });
 
     try {
         healthSnapshot.beginFeedCheck();
         const fetched = await fetchNewItems(baseline, shouldAbort);
-        registeredIds = fetched.registeredIds;
         // 更新数只用于状态页展示, 不再作为「有没有新动态」的闸门:
         // 上游实测返回 "0" 的同时仍带着新条目, 按它早退会漏掉整轮。
         // 它随首页响应顺带返回, 不必再单独探测。
         healthSnapshot.setFeedUpdateNum(fetched.updateNum);
 
-        // 取到就登记, 与推送解耦: 之后无论推送成功与否都不再重推同一条。
         // 集合原本为空意味着这是一次冷启动 (首次开启 / 升级 / 模式切回),
         // 本轮只登记不推送, 避免把首页已有的历史动态灌给用户。
+        // 判定必须先于登记: 登记之后集合就不再是空的了。
         const coldStart = getDynFeedPushedIds().length === 0;
-        if (fetched.registeredIds.length > 0) {
-            addDynFeedPushedIds(fetched.registeredIds);
-        }
+        // 取到就登记, 与推送解耦: 之后无论推送成功与否都不再重推同一条。
+        ledger.register(fetched.registeredIds);
 
         // 取流没成功时不再取列表; 列表为空时也不用分发 (多半是更新被撤回),
         // 这两种情况都交给下面的 resolveFeedRound 决定是否推进基线
@@ -289,24 +288,19 @@ export async function runFollowFeedRound(
         });
 
         if (outcome.advance) {
-            saveBaseline(
+            // 提交: 基线与本轮登记一起生效
+            ledger.commit(
                 fetched.nextBaseline ?? baseline,
                 fetched.updateNum,
             );
-            baselineAdvanced = true;
-        } else {
-            // 中断回滚: 本轮不推进基线时, 刚登记的 id 必须撤销,
-            // 否则下一轮它们会被当成已推而永久跳过。更早轮次的登记不动。
-            rollbackRegistered(fetched.registeredIds);
-            if (fetched.aborted) {
-                pluginState.logger.debug(
-                    '关注流本轮被中断, 基线未推进, 下次从同一位置继续',
-                );
-            } else if (distributed?.aborted) {
-                pluginState.logger.debug(
-                    `关注流分发被中断 (本轮已推 ${distributed.pushed} 条), 基线未推进`,
-                );
-            }
+        } else if (fetched.aborted) {
+            pluginState.logger.debug(
+                '关注流本轮被中断, 基线未推进, 下次从同一位置继续',
+            );
+        } else if (distributed?.aborted) {
+            pluginState.logger.debug(
+                `关注流分发被中断 (本轮已送达 ${distributed.deliveries} 次), 基线未推进`,
+            );
         }
 
         if (
@@ -321,11 +315,22 @@ export async function runFollowFeedRound(
 
         // 两件事性质不同, 不再混进同一个数字:
         // dropped = 已取到但因每会话配额未推送 (可精确计数);
-        // 取流截断量未知, 只由「已达单轮上限」标记表达
+        // 取流截断量未知, 只由「已达单轮上限」标记表达。
+        // 推送数只认「不重复动态条数」: 同一条送达多个会话仍算一条,
+        // 实际送达次数另记 (只进诊断日志)。
+        ledger.recordPush(
+            distributed?.itemsPushed ?? 0,
+            distributed?.deliveries ?? 0,
+        );
         healthSnapshot.addFeedPush(
-            distributed?.pushed ?? 0,
+            ledger.itemsPushed,
             distributed?.droppedByCap ?? 0,
         );
+        if (ledger.deliveries > ledger.itemsPushed) {
+            pluginState.logger.debug(
+                `关注流本轮去重条目 ${ledger.itemsPushed} 条, 实际送达 ${ledger.deliveries} 次`,
+            );
+        }
         if (outcome.limitReached) {
             healthSnapshot.markFeedLimit();
             pluginState.logger.warn(
@@ -333,17 +338,12 @@ export async function runFollowFeedRound(
             );
         }
     } catch (error) {
-        // 分发抛出异常时走不到上面的 outcome 分支: 基线没推进, 但本轮 id
-        // 已登记。这里必须补一次回滚, 否则下一轮同样的条目会被当成已推而
-        // 永久丢失 (ADR 0019: 整轮中断必须回滚)。
-        if (!baselineAdvanced && registeredIds.length > 0) {
-            rollbackRegistered(registeredIds);
-            pluginState.logger.debug(
-                '关注流本轮抛错, 已撤销登记, 下轮重来',
-            );
-        }
         healthSnapshot.setFeedError(error);
         pluginState.logger.error('关注流轮询出错:', error);
+    } finally {
+        // 未提交的一切路径 (失败 / 中断 / 抛错 / 提前 return) 都撤回本轮
+        // 登记, 否则下一轮它们会被当成已推而永久跳过。已提交时是空操作。
+        ledger.abandon('本轮未提交');
     }
 }
 
@@ -499,19 +499,24 @@ async function fetchNewItems(
     };
 }
 
-/** 撤销本轮刚登记的新 id 并留痕 (中断回滚) */
-function rollbackRegistered(ids: string[]): void {
-    if (ids.length === 0) return;
-    removeDynFeedPushedIds(ids);
-    pluginState.logger.info(
-        `关注流本轮未推进基线, 已回滚 ${ids.length} 条新登记的动态 id, 下轮原样重来`,
-    );
+/** 全量订阅一轮的产出 (逐主播路径另有一套计数, 两者最后按 id 并集) */
+interface AllSessionResult {
+    /** 本轮至少送达一个会话的动态 id (供与逐主播路径并集去重) */
+    deliveredIds: string[];
+    /** 实际送达次数 (会话 × 条) */
+    deliveries: number;
+    /** 已取到但因每会话配额未推送的条数 */
+    droppedByCap: number;
+    /** 是否被调用方中断 (中断后未处理的动态要留给下一轮) */
+    aborted: boolean;
 }
 
 /** 一轮分发的产出 */
 interface DistributedResult {
-    /** 实际推送的条数 (跨会话累计) */
-    pushed: number;
+    /** 至少送达一个目标的不重复动态条数 (逐主播与全量订阅合并去重) */
+    itemsPushed: number;
+    /** 实际送达次数 (会话 × 条; 只用于诊断日志) */
+    deliveries: number;
     /** 已取到但因每会话配额未推送的条数 (可精确计数, 供状态页「丢弃数」) */
     droppedByCap: number;
     /** 是否被调用方中断 (中断后未处理的动态要留给下一轮) */
@@ -567,16 +572,28 @@ async function distribute(
     // 命中的条目照常交给推送层, 由它按目标会话决定是否让位
     const prepared = await prepareItems(items, shouldAbort);
     if (prepared.aborted) {
-        return { pushed: 0, droppedByCap: 0, aborted: true };
+        return {
+            itemsPushed: 0,
+            deliveries: 0,
+            droppedByCap: 0,
+            aborted: true,
+        };
     }
 
     const monitors = dynStore().get();
     const monitorByUid = new Map(monitors.map((m) => [m.uid, m]));
-    let pushed = 0;
+    // 逐主播路径的送达按「会话 × 条」累计, 状态页只认去重条目数
+    const deliveredIds = new Set<string>();
+    let deliveries = 0;
 
     for (const entry of prepared.items) {
         if (shouldAbort()) {
-            return { pushed, droppedByCap: 0, aborted: true };
+            return {
+                itemsPushed: deliveredIds.size,
+                deliveries,
+                droppedByCap: 0,
+                aborted: true,
+            };
         }
         if (!entry.uid) continue;
         const monitor = monitorByUid.get(entry.uid);
@@ -596,11 +613,8 @@ async function distribute(
         );
         if (targets.length === 0) continue;
 
-        // 空壳动态照旧不推 (推出去只是一条空白消息)。注意它的 id 在取流后
-        // 就已经登记过了, 所以下一轮不会因为"没推成"而重新冒出来
-        if (isShell(entry.parsed)) continue;
         // 返回值是实际送达的目标数: 全部让位或全部去重跳过时为 0,
-        // 这一条就不算「本轮推了一条」
+        // 这一条就不算「本轮送达过」
         const sent = await pushDynToTargets(
             entry.parsed,
             entry.uid,
@@ -609,14 +623,18 @@ async function distribute(
             { ownership: entry.ownership },
         );
         if (sent > 0) {
-            pushed += 1;
+            deliveredIds.add(entry.raw.id_str);
+            deliveries += sent;
             await sleep(DYN_PUSH_INTERVAL_MS);
         }
     }
 
     const all = await pushAllSessions(prepared.items, shouldAbort);
+    // 同一条动态可能既走逐主播又走全量订阅, 状态页口径必须按 id 并集去重
+    for (const id of all.deliveredIds) deliveredIds.add(id);
     return {
-        pushed: pushed + all.pushed,
+        itemsPushed: deliveredIds.size,
+        deliveries: deliveries + all.deliveries,
         droppedByCap: all.droppedByCap,
         aborted: all.aborted,
     };
@@ -636,7 +654,7 @@ async function distribute(
 async function pushAllSessions(
     items: PreparedItem[],
     shouldAbort: () => boolean,
-): Promise<DistributedResult> {
+): Promise<AllSessionResult> {
     const sessions = sessionConfigService
         .listDynAllSessions()
         .filter((session) =>
@@ -646,7 +664,12 @@ async function pushAllSessions(
             ),
         );
     if (sessions.length === 0) {
-        return { pushed: 0, droppedByCap: 0, aborted: false };
+        return {
+            deliveredIds: [],
+            deliveries: 0,
+            droppedByCap: 0,
+            aborted: false,
+        };
     }
 
     const { kept, dropped } = selectWithinCap(
@@ -666,18 +689,18 @@ async function pushAllSessions(
         }
     }
 
-    let pushed = 0;
+    const deliveredIds = new Set<string>();
+    let deliveries = 0;
     for (const session of sessions) {
         for (const entry of kept) {
             if (shouldAbort()) {
                 return {
-                    pushed,
+                    deliveredIds: [...deliveredIds],
+                    deliveries,
                     droppedByCap: dropped.length,
                     aborted: true,
                 };
             }
-            // 同上: 空壳跳过, 其 id 已登记, 不会被当成新动态重推
-            if (isShell(entry.parsed)) continue;
             const sent = await pushDynToTargets(
                 entry.parsed,
                 entry.uid,
@@ -686,21 +709,18 @@ async function pushAllSessions(
                 { ownership: entry.ownership },
             );
             if (sent > 0) {
-                pushed += 1;
+                deliveredIds.add(entry.raw.id_str);
+                deliveries += 1;
                 await sleep(DYN_PUSH_INTERVAL_MS);
             }
         }
     }
     return {
-        pushed,
+        deliveredIds: [...deliveredIds],
+        deliveries,
         droppedByCap: dropped.length,
         aborted: false,
     };
-}
-
-/** 空壳动态: 无文本、无图片、无载体卡, 推出去只是一条空白消息 */
-function isShell(parsed: ParsedDyn): boolean {
-    return buildDynMessage(parsed) === null;
 }
 
 /** 统一处理关注流接口的失败 (含 Cookie 失效) */

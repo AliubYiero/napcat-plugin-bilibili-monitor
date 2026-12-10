@@ -111,7 +111,12 @@ export class HealthSnapshot {
         this.feed.lastUpdateNum = updateNum;
     }
 
-    /** 本轮推送与丢弃的条数 */
+    /**
+     * 本轮推送与丢弃的条数
+     *
+     * 两者都是「条」: 推送是至少送达一个目标的不重复动态条数 (同一动态
+     * 送达多个会话仍算一条), 丢弃是已取到但因每会话配额未推送的条数。
+     */
     addFeedPush(pushed: number, dropped: number): void {
         this.feed.lastPushed = (this.feed.lastPushed ?? 0) + pushed;
         this.feed.lastDropped =
