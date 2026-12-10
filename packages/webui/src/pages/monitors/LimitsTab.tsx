@@ -189,11 +189,7 @@ export default function LimitsTab({
                                     </td>
                                     {KINDS.map((kind) => {
                                         const current =
-                                            effectiveLimit(
-                                                row,
-                                                kind,
-                                                limits.meta.defaults,
-                                            );
+                                            effectiveLimit(row, kind);
                                         const override =
                                             row.limits[kind];
                                         return (

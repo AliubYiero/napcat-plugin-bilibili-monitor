@@ -28,19 +28,16 @@ import {
     type CollectionIdentity,
 } from '../../store/biliCollectionMonitorStore';
 import { BiliCookieStore } from '../../store/biliCookieStore';
+import { getLimit, isLimitReached } from '../limitService';
 import {
     dedupeTargets,
     invalidResult,
     isMonitorUid,
     parseMonitorTarget,
     result,
-} from '../monitorWriteService';
+} from '../monitorTargets';
 import { CollectionFetchError } from './fetchService';
 import { collectionKey, forgetCollectionHealth } from './health';
-import {
-    getCollectionLimit,
-    isCollectionLimitReached,
-} from './limitService';
 import { parseCollectionLink } from './linkParse';
 import { BiliCollectionPollingService } from './pollingService';
 import { fetchCollectionIdentity } from './uname';
@@ -341,8 +338,8 @@ export async function addCollectionMonitors(
             };
         }
         const currentCount = store.listForTarget(target).length;
-        const limit = getCollectionLimit(target);
-        if (isCollectionLimitReached(target, currentCount)) {
+        const limit = getLimit('collection', target);
+        if (isLimitReached('collection', target, currentCount)) {
             return {
                 target,
                 done: result(

@@ -1,7 +1,6 @@
 import type {
     CollectionMonitorView,
     DynMonitorView,
-    LimitDefaults,
     LimitSessionView,
     LimitsView,
     LiveMonitorView,
@@ -23,31 +22,16 @@ import {
     collectionKey,
     getCollectionHealth,
 } from './collection/health';
-import {
-    DEFAULT_COLLECTION_GROUP_LIMIT,
-    DEFAULT_COLLECTION_PRIVATE_LIMIT,
-    MAX_COLLECTION_LIMIT,
-    MIN_COLLECTION_LIMIT,
-} from './collection/limitService';
 import { resolveCollectionIdentity } from './collection/uname';
 import { getDynMonitorMode } from './dyn/dynMode';
-import {
-    DEFAULT_GROUP_LIMIT as DYN_DEFAULT_GROUP,
-    DEFAULT_PRIVATE_LIMIT as DYN_DEFAULT_PRIVATE,
-} from './dyn/limitService';
 import { healthSnapshot } from './health/healthSnapshot';
 import {
-    DEFAULT_GROUP_LIMIT as LIVE_DEFAULT_GROUP,
-    DEFAULT_PRIVATE_LIMIT as LIVE_DEFAULT_PRIVATE,
-    MAX_LIMIT as LIVE_MAX_LIMIT,
-    MIN_LIMIT as LIVE_MIN_LIMIT,
-} from './live/limitService';
-import {
-    DEFAULT_GROUP_ONLINE_LIMIT,
-    DEFAULT_PRIVATE_ONLINE_LIMIT,
-    MAX_ONLINE_LIMIT,
-    MIN_ONLINE_LIMIT,
-} from './live/onlineLimitService';
+    getLimit,
+    LIMIT_DEFAULTS,
+    LIMIT_KINDS,
+    LIMIT_MAX,
+    LIMIT_MIN,
+} from './limitService';
 
 /** 会话唯一键 */
 export function monitorSessionKey(
@@ -195,28 +179,6 @@ export function getCollectionMonitors(): CollectionMonitorView[] {
         });
 }
 
-/** 各档默认上限 (单源: 三个 limitService 的常量) */
-function buildLimitDefaults(): LimitDefaults {
-    return {
-        live: {
-            group: LIVE_DEFAULT_GROUP,
-            private: LIVE_DEFAULT_PRIVATE,
-        },
-        online: {
-            group: DEFAULT_GROUP_ONLINE_LIMIT,
-            private: DEFAULT_PRIVATE_ONLINE_LIMIT,
-        },
-        dyn: {
-            group: DYN_DEFAULT_GROUP,
-            private: DYN_DEFAULT_PRIVATE,
-        },
-        collection: {
-            group: DEFAULT_COLLECTION_GROUP_LIMIT,
-            private: DEFAULT_COLLECTION_PRIVATE_LIMIT,
-        },
-    };
-}
-
 /** 读取上限页数据 */
 export function getLimitsView(): LimitsView {
     const liveMonitors = BiliLiveMonitorStore.getInstance().get();
@@ -284,6 +246,12 @@ export function getLimitsView(): LimitsView {
         .map(({ type, id }) => {
             const key = monitorSessionKey(type, id);
             const record = limitStore.get(id, type);
+            const target = { id, type };
+            // 无上限以 null 下发 (WebUI 直接展示, 不再自行回落默认值)
+            const effectiveOf = (kind: MonitorLimitKind) => {
+                const value = getLimit(kind, target);
+                return Number.isFinite(value) ? value : null;
+            };
             return {
                 type,
                 id,
@@ -294,6 +262,12 @@ export function getLimitsView(): LimitsView {
                     collection: collectionUsage.get(key) ?? 0,
                 },
                 limits: record ? { ...record.limits } : {},
+                effective: {
+                    live: effectiveOf('live'),
+                    online: effectiveOf('online'),
+                    dyn: effectiveOf('dyn'),
+                    collection: effectiveOf('collection'),
+                },
                 unlimited: type === 'private' && isSuperAdmin(id),
             };
         })
@@ -304,17 +278,9 @@ export function getLimitsView(): LimitsView {
 
     return {
         meta: {
-            min: Math.min(
-                LIVE_MIN_LIMIT,
-                MIN_ONLINE_LIMIT,
-                MIN_COLLECTION_LIMIT,
-            ),
-            max: Math.max(
-                LIVE_MAX_LIMIT,
-                MAX_ONLINE_LIMIT,
-                MAX_COLLECTION_LIMIT,
-            ),
-            defaults: buildLimitDefaults(),
+            min: LIMIT_MIN,
+            max: LIMIT_MAX,
+            defaults: LIMIT_DEFAULTS,
         },
         sessions: sessionViews,
     };
@@ -352,10 +318,5 @@ export async function getMonitorHealth(
 export function isMonitorLimitKind(
     value: unknown,
 ): value is MonitorLimitKind {
-    return (
-        value === 'live' ||
-        value === 'online' ||
-        value === 'dyn' ||
-        value === 'collection'
-    );
+    return LIMIT_KINDS.includes(value as MonitorLimitKind);
 }

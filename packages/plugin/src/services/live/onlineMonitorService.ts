@@ -14,10 +14,7 @@ import {
     type BiliLiveMonitorToInfo,
 } from '../../store/biliLiveMonitorStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
-import {
-    getOnlineLimit,
-    isOnlineLimitReached,
-} from './onlineLimitService';
+import { getLimit, isLimitReached } from '../limitService';
 import { biliLiveStoreService } from './storeService';
 
 class BiliOnlineMonitorService {
@@ -61,8 +58,8 @@ class BiliOnlineMonitorService {
 
             // 上限校验
             const current = this.list(toInfo).length;
-            if (isOnlineLimitReached(toInfo, current)) {
-                const limit = getOnlineLimit(toInfo);
+            if (isLimitReached('online', toInfo, current)) {
+                const limit = getLimit('online', toInfo);
                 const message =
                     toInfo.type === 'private'
                         ? `私聊同接监听上限为 ${limit}, 当前已达上限 (${current}/${limit}), 请联系机器人管理员提额`

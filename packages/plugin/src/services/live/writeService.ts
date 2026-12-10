@@ -30,15 +30,15 @@ import {
     mapToRoomInfo,
 } from '../../store/biliLiveRoomStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
+import { getLimit, isLimitReached } from '../limitService';
 import {
     dedupeTargets,
     invalidResult,
     isMonitorUid,
     parseMonitorTarget,
     result,
-} from '../monitorWriteService';
+} from '../monitorTargets';
 import { sessionConfigService } from '../sessionConfigService';
-import { getLiveLimit, isLiveLimitReached } from './limitService';
 import { buildChangeMessage } from './pushCardService';
 
 /** 新增直播监听的显式选项 */
@@ -58,7 +58,7 @@ function liveLimitMessage(
     target: MonitorTargetInput,
     current: number,
 ): string {
-    const limit = getLiveLimit(target);
+    const limit = getLimit('live', target);
     return target.type === 'private'
         ? `私聊仅支持监听 ${limit} 个主播, 当前监听数已达上限 (${current}/${limit}), 请先使用 #bili live remove 移除现有订阅`
         : `当前监听数已达上限 (${current}/${limit})，请联系机器人管理员或使用 #bili live remove 移除现有订阅`;
@@ -156,7 +156,7 @@ export async function addLiveMonitors(
             };
         }
         const current = monitorStore.listForLiveTarget(target).length;
-        if (isLiveLimitReached(target, current)) {
+        if (isLimitReached('live', target, current)) {
             return {
                 target,
                 done: result(

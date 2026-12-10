@@ -245,6 +245,8 @@ export interface LimitSessionView {
     id: string;
     used: LimitUsage;
     limits: LimitOverrides;
+    /** 生效上限 (显式值 ?? 默认值) 由后端计算; null 表示无上限 */
+    effective: Record<MonitorLimitKind, number | null>;
     unlimited: boolean;
 }
 

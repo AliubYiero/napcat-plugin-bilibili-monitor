@@ -19,20 +19,20 @@ import { api_getDynamicFeed } from '../../api/getDynamicFeed';
 import { pluginState } from '../../core/state';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
+import { getLimit, isLimitReached } from '../limitService';
 import {
     dedupeTargets,
     invalidResult,
     isMonitorUid,
     parseMonitorTarget,
     result,
-} from '../monitorWriteService';
+} from '../monitorTargets';
 import { isFollowFeedMode } from './dynMode';
 import {
     ensureFollowed,
     forgetReconcileFailure,
     releaseFollow,
 } from './followService';
-import { getDynLimit, isDynLimitReached } from './limitService';
 import { addDynCachedIds, removeDynRuntime } from './runtimeService';
 
 /** 单个目标的判定: done 已定结果, null 表示仍待写入 */
@@ -62,7 +62,7 @@ function dynLimitMessage(
     target: MonitorTargetInput,
     current: number,
 ): string {
-    const limit = getDynLimit(target);
+    const limit = getLimit('dyn', target);
     const limitText = limit === Infinity ? '无上限' : String(limit);
     return target.type === 'private'
         ? `私聊动态监听上限为 ${limitText}, 当前监听数已达上限 (${current}/${limitText}), 请先移除现有订阅`
@@ -123,7 +123,7 @@ export async function addDynMonitors(
             };
         }
         const current = countForTarget(dynStore, target);
-        if (isDynLimitReached(target, current)) {
+        if (isLimitReached('dyn', target, current)) {
             return {
                 target,
                 done: result(

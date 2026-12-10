@@ -2,7 +2,6 @@ import type {
     CollectionMonitorHealthView,
     FeedHealthView,
     LimitSessionView,
-    LimitsView,
     LiveMonitorView,
     PollHealthView,
 } from 'shared';
@@ -248,37 +247,26 @@ describe('上限与图表', () => {
         id: '1',
         used: { live: 1, online: 0, dyn: 0, collection: 0 },
         limits: { live: 3 },
+        effective: { live: 3, online: 1, dyn: 1, collection: 1 },
         unlimited: false,
     };
-    const limits: LimitsView = {
-        meta: {
-            min: 0,
-            max: 50,
-            defaults: {
-                live: { group: 5, private: 1 },
-                online: { group: 1, private: 0 },
-                dyn: { group: 1, private: 0 },
-                collection: { group: 1, private: 0 },
-            },
-        },
-        sessions: [session],
-    };
 
-    it('显式上限优先, 缺省回落默认, 无上限显示 ∞', () => {
-        expect(
-            effectiveLimit(session, 'live', limits.meta.defaults),
-        ).toBe(3);
-        expect(
-            effectiveLimit(session, 'online', limits.meta.defaults),
-        ).toBe(1);
+    it('生效上限直接读后端下发的 effective, 无上限显示 ∞', () => {
+        // live 是显式覆盖, online 是默认值, 两者都已由后端算好
+        expect(effectiveLimit(session, 'live')).toBe(3);
+        expect(effectiveLimit(session, 'online')).toBe(1);
         expect(limitText(null)).toBe('∞');
-        expect(
-            effectiveLimit(
-                { ...session, unlimited: true },
-                'live',
-                limits.meta.defaults,
-            ),
-        ).toBeNull();
+        const unlimited: LimitSessionView = {
+            ...session,
+            effective: {
+                live: null,
+                online: null,
+                dyn: null,
+                collection: null,
+            },
+            unlimited: true,
+        };
+        expect(effectiveLimit(unlimited, 'live')).toBeNull();
     });
 
     it('少于两个采样点不生成折线', () => {

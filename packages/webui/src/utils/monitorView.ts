@@ -2,7 +2,6 @@ import type {
     CollectionKind,
     CollectionMonitorHealthView,
     FeedHealthView,
-    LimitDefaults,
     LimitSessionView,
     LiveMonitorView,
     MonitorLimitKind,
@@ -275,14 +274,12 @@ export function describeRender(
     };
 }
 
-/** 生效上限 (null 表示无上限) */
+/** 生效上限 (null 表示无上限), 直接取后端下发的值 */
 export function effectiveLimit(
     session: LimitSessionView,
     kind: MonitorLimitKind,
-    defaults: LimitDefaults,
 ): number | null {
-    if (session.unlimited) return null;
-    return session.limits[kind] ?? defaults[kind][session.type];
+    return session.effective[kind];
 }
 
 /** 上限展示文本 */
