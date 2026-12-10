@@ -1,5 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import { sessionRefFromEvent } from '../../core/session';
 import { biliDynamicStoreService } from '../../services/dyn/storeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
@@ -10,14 +11,7 @@ export const listDynHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
 ) => {
-    const { message_type, group_id, user_id } = event;
-    const toInfo = {
-        id:
-            message_type === 'group'
-                ? String(group_id)
-                : String(user_id),
-        type: message_type,
-    } as const;
+    const toInfo = sessionRefFromEvent(event);
 
     const monitors = biliDynamicStoreService.list(toInfo);
     if (monitors.length === 0) {

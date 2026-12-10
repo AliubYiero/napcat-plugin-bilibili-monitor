@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { DynMonitorView, MonitorTargetInput } from 'shared';
+import { sessionRefKey } from 'shared';
 import SelectBox, {
     type SelectBoxOption,
 } from '../../components/configFields/SelectBox';
@@ -314,7 +315,9 @@ export default function DynTab({
                                                                         target,
                                                                     ) => (
                                                                         <div
-                                                                            key={`${target.type}:${target.id}`}
+                                                                            key={sessionRefKey(
+                                                                                target,
+                                                                            )}
                                                                             className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 bg-white px-3 py-2 dark:border-gray-800 dark:bg-[#1e1e20]"
                                                                         >
                                                                             <div className="min-w-0">

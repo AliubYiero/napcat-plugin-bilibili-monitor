@@ -4,6 +4,7 @@ import type {
     LiveTargetView,
     MonitorTargetInput,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import SelectBox, {
     type SelectBoxOption,
 } from '../../components/configFields/SelectBox';
@@ -450,7 +451,9 @@ function FragmentRow({
                                         const key = `${row.uid}:${target.type}:${target.id}`;
                                         return (
                                             <div
-                                                key={`${target.type}:${target.id}`}
+                                                key={sessionRefKey(
+                                                    target,
+                                                )}
                                                 className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 bg-white px-3 py-2 dark:border-gray-800 dark:bg-[#1e1e20]"
                                             >
                                                 <div className="min-w-0">

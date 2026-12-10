@@ -16,6 +16,8 @@ export * from './help';
 export * from './login';
 // 监听状态页契约 (只读视图 / 写入结果 / 健康 / 上限元数据)
 export * from './monitor';
+// 会话身份 (类型 + 号) 与唯一键拼法
+export * from './session';
 // WebUI 骨架元信息 (页面清单 + PageId)
 export * from './ui';
 

@@ -4,6 +4,7 @@ import type {
     MonitorTargetInput,
     MonitorTargetResult,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import { IconCheck, IconSearch, IconX } from '../../components/Icons';
 import type { SessionInfo } from '../../types';
 import { sessionKey } from '../../utils/monitorView';
@@ -415,7 +416,7 @@ export default function AddMonitorDialog({
                         <div className="space-y-1.5 rounded-lg bg-gray-50 p-3 dark:bg-white/[0.03]">
                             {results.map((item) => (
                                 <div
-                                    key={`${item.type}:${item.id}`}
+                                    key={sessionRefKey(item)}
                                     className="flex items-start gap-2 text-xs"
                                 >
                                     <span

@@ -1,4 +1,5 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
+import { sessionRefFromEvent } from '../../core/session';
 import type {
     BiliLiveMonitor,
     BiliLiveMonitorToInfo,
@@ -11,14 +12,7 @@ import type {
 export function toInfoFromEvent(
     event: OB11Message,
 ): BiliLiveMonitorToInfo {
-    const { message_type, group_id, user_id } = event;
-    return {
-        id:
-            message_type === 'group'
-                ? String(group_id)
-                : String(user_id),
-        type: message_type,
-    };
+    return sessionRefFromEvent(event);
 }
 
 /** 无参快捷指令的解析结果: 命中唯一主播, 或需回给用户的提示文案 */

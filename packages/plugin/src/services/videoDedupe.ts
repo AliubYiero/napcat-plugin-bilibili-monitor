@@ -18,6 +18,7 @@
  */
 
 import type { SessionType } from 'shared';
+import { sessionRefKey } from 'shared';
 
 /** 每个会话记住的稿件条数上限 */
 export const VIDEO_DEDUPE_MAX = 100;
@@ -32,7 +33,7 @@ const pushedVideos = new Map<string, Set<string>>();
  */
 export function sessionKeyOf(type: SessionType, id: string): string {
     if (!type || !id) return '';
-    return `${type}:${id}`;
+    return sessionRefKey({ type, id });
 }
 
 /** 该会话的这张稿件是否已经推过 */

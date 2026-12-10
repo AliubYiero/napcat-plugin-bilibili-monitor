@@ -7,6 +7,7 @@
  */
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
+import { sessionRefFromEvent } from './session';
 import { pluginState } from './state';
 
 // ==================== 用户角色 ====================
@@ -61,12 +62,7 @@ export function getUserRole(event: OB11Message): UserRole {
     return {
         userId,
         role,
-        from: {
-            id: isGroup
-                ? String(event.group_id)
-                : String(event.user_id),
-            type: isGroup ? 'group' : 'private',
-        },
+        from: sessionRefFromEvent(event),
     };
 }
 

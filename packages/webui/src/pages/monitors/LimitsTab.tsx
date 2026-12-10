@@ -4,6 +4,7 @@ import type {
     LimitsView,
     MonitorLimitKind,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import { IconRefresh, IconSearch } from '../../components/Icons';
 import type { SessionInfo } from '../../types';
 import {
@@ -153,7 +154,7 @@ export default function LimitsTab({
                         <tbody className="divide-y divide-gray-50 dark:divide-gray-800/50">
                             {rows.map((row) => (
                                 <tr
-                                    key={`${row.type}:${row.id}`}
+                                    key={sessionRefKey(row)}
                                     className="transition-colors hover:bg-gray-50/50 dark:hover:bg-white/[0.02]"
                                 >
                                     <td className="px-4 py-3">

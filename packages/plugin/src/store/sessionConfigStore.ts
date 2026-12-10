@@ -18,7 +18,7 @@
  */
 
 import type { SessionConfig, SessionType } from 'shared';
-import { parsePushTypes } from 'shared';
+import { parsePushTypes, sessionRefKey } from 'shared';
 import { BaseRecordStore } from './BaseRecordStore';
 import { isPlainObject } from './storeFile';
 
@@ -41,7 +41,7 @@ export function sessionConfigKey(
     id: string,
     type: SessionType,
 ): string {
-    return `${type}:${id}`;
+    return sessionRefKey({ id, type });
 }
 
 export class SessionConfigStore extends BaseRecordStore<SessionConfig> {

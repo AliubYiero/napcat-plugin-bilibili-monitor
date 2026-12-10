@@ -12,6 +12,7 @@ import type {
     MonitorTargetResult,
     MonitorWriteCode,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import { LIMIT_KINDS, LIMIT_MAX, LIMIT_MIN } from './limitService';
 
 const SESSION_TYPES: MonitorSessionType[] = ['private', 'group'];
@@ -91,7 +92,7 @@ export function dedupeTargets(
     const seen = new Set<string>();
     const out: MonitorTargetInput[] = [];
     for (const target of targets) {
-        const key = `${target.type}:${target.id}`;
+        const key = sessionRefKey(target);
         if (seen.has(key)) continue;
         seen.add(key);
         out.push(target);

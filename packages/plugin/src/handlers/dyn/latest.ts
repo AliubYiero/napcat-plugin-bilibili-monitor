@@ -1,5 +1,6 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import { sessionRefFromEvent } from '../../core/session';
 import { biliDynamicStoreService } from '../../services/dyn/storeService';
 
 /**
@@ -16,12 +17,8 @@ export const latestDynHandler = async (
         return;
     }
 
-    const { message_type, group_id, user_id } = event;
-    const groupId =
-        message_type === 'group' ? String(group_id) : String(user_id);
-
-    await biliDynamicStoreService.latest(uid, {
-        id: groupId,
-        type: message_type,
-    });
+    await biliDynamicStoreService.latest(
+        uid,
+        sessionRefFromEvent(event),
+    );
 };

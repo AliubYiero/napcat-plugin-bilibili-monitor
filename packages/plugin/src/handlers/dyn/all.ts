@@ -12,26 +12,13 @@
 
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
+import { sessionRefFromEvent } from '../../core/session';
 import { isFollowFeedMode } from '../../services/dyn/dynMode';
 import { healthSnapshot } from '../../services/health/healthSnapshot';
 import { sessionConfigService } from '../../services/sessionConfigService';
 import { BiliCookieStore } from '../../store/biliCookieStore';
 import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { sendReply } from '../../utils/messageSend';
-
-/** 从事件取出当前会话标识 */
-function sessionOf(event: OB11Message): {
-    id: string;
-    type: 'private' | 'group';
-} {
-    return {
-        id:
-            event.message_type === 'group'
-                ? String(event.group_id)
-                : String(event.user_id),
-        type: event.message_type === 'group' ? 'group' : 'private',
-    };
-}
 
 /** 开启全量动态订阅 */
 export const dynAllOnHandler = async (
@@ -57,7 +44,7 @@ export const dynAllOnHandler = async (
         return;
     }
 
-    const session = sessionOf(event);
+    const session = sessionRefFromEvent(event);
     if (
         sessionConfigService.isDynAllEnabled(session.id, session.type)
     ) {
@@ -88,7 +75,7 @@ export const dynAllOffHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
 ): Promise<void> => {
-    const session = sessionOf(event);
+    const session = sessionRefFromEvent(event);
     if (
         !sessionConfigService.isDynAllEnabled(
             session.id,
@@ -116,7 +103,7 @@ export const dynAllStatusHandler = async (
     ctx: NapCatPluginContext,
     event: OB11Message,
 ): Promise<void> => {
-    const session = sessionOf(event);
+    const session = sessionRefFromEvent(event);
     const enabled = sessionConfigService.isDynAllEnabled(
         session.id,
         session.type,

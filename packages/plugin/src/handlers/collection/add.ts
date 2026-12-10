@@ -16,6 +16,7 @@ import type {
     CollectionKind,
     MonitorTargetInput,
 } from 'shared';
+import { sessionRefFromEvent } from '../../core/session';
 import { addCollectionMonitors } from '../../services/collection/writeService';
 import { sendReplyByToInfo } from '../../utils/messageSend';
 
@@ -23,13 +24,7 @@ import { sendReplyByToInfo } from '../../utils/messageSend';
 export function currentCollectionTarget(
     event: OB11Message,
 ): MonitorTargetInput {
-    const { message_type, group_id, user_id } = event;
-    const id =
-        message_type === 'group' ? String(group_id) : String(user_id);
-    return {
-        id,
-        type: message_type === 'group' ? 'group' : 'private',
-    };
+    return sessionRefFromEvent(event);
 }
 
 /** 用法说明 */

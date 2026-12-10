@@ -9,6 +9,7 @@ import type {
     PollHealthView,
     RenderHealthView,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import type { SessionInfo } from '../types';
 
 export type HealthTone = 'ok' | 'warn' | 'error' | 'idle' | 'info';
@@ -24,7 +25,7 @@ export function sessionKey(
     type: MonitorSessionType,
     id: string,
 ): string {
-    return `${type}:${id}`;
+    return sessionRefKey({ type, id });
 }
 
 /** 会话显示名 (无名称时回落类型 + ID) */

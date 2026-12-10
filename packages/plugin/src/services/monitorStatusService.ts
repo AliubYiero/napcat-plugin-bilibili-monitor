@@ -9,6 +9,7 @@ import type {
     MonitorLimitKind,
     MonitorSessionType,
 } from 'shared';
+import { sessionRefKey } from 'shared';
 import { isSuperAdmin } from '../core/admin';
 import { pluginState } from '../core/state';
 import { BiliCollectionMonitorStore } from '../store/biliCollectionMonitorStore';
@@ -38,7 +39,7 @@ export function monitorSessionKey(
     type: MonitorSessionType,
     id: string,
 ): string {
-    return `${type}:${id}`;
+    return sessionRefKey({ id, type });
 }
 
 /** 读取直播监听视图 */
