@@ -1,22 +1,16 @@
-import { api_getStatusInfoByUids } from '../../api/getStatusInfoByUids';
 import { pluginState } from '../../core/state';
 import {
     type BiliLiveMonitor,
     BiliLiveMonitorStore,
     type BiliLiveMonitorToInfo,
 } from '../../store/biliLiveMonitorStore';
-import {
-    BiliLiveRoomStore,
-    type ChangeEvent,
-    mapToRoomInfo,
-} from '../../store/biliLiveRoomStore';
 import { sendReplyByToInfo } from '../../utils/messageSend';
-import { sessionConfigService } from '../sessionConfigService';
-import { getLiveLimit, isLiveLimitReached } from './limitService';
-import { buildChangeMessage } from './pushCardService';
 
 /**
- * Bilibili 直播变化监听器
+ * Bilibili 直播监听服务 (只读查询与开播 @ 提醒)
+ *
+ * 写入 (新增/移除) 见 services/live/writeService.ts, 本类不再持有
+ * 写入规则, 也不自行发送添加/移除回执。
  */
 class BiliLiveStoreService {
     private _monitorStore: BiliLiveMonitorStore | null = null;
@@ -27,138 +21,6 @@ class BiliLiveStoreService {
             this._monitorStore = BiliLiveMonitorStore.getInstance();
         }
         return this._monitorStore;
-    }
-
-    private _roomStore: BiliLiveRoomStore | null = null;
-
-    /** 惰性获取房间存储（add 立即推送时同步/读取房间基线） */
-    private get roomStore(): BiliLiveRoomStore {
-        if (!this._roomStore) {
-            this._roomStore = BiliLiveRoomStore.getInstance();
-        }
-        return this._roomStore;
-    }
-
-    /**
-     * 添加直播间推送
-     */
-    async add(uid: string, toInfo: BiliLiveMonitorToInfo) {
-        try {
-            // 检查 UID 是否已存在在存储中
-            const hasUid = this.monitorStore.has(uid, toInfo);
-            if (
-                !hasUid &&
-                isLiveLimitReached(toInfo, this.list(toInfo).length)
-            ) {
-                // 达到监听上限, 拒绝新增
-                const limit = getLiveLimit(toInfo);
-                const message =
-                    toInfo.type === 'private'
-                        ? `私聊仅支持监听 ${limit} 个主播, 当前监听数已达上限 (${this.list(toInfo).length}/${limit}), 请先使用 #bili live remove 移除现有订阅`
-                        : `当前监听数已达上限 (${this.list(toInfo).length}/${limit})，请联系机器人管理员或使用 #bili live remove 移除现有订阅`;
-                await sendReplyByToInfo(
-                    pluginState.ctx,
-                    toInfo,
-                    message,
-                );
-                return;
-            }
-            if (hasUid) {
-                // 已存在则直接返回, 并带上已保存的主播名称
-                const uname = this.getUname(uid);
-                await sendReplyByToInfo(
-                    pluginState.ctx,
-                    toInfo,
-                    `主播「${uname || uid}」(${uid}) 已在监听列表中, 请勿重复添加`,
-                );
-                return;
-            }
-            // 如果 UID 不存在在存储中, 检查该 UID 是否为有效的主播
-            const response = await api_getStatusInfoByUids([uid]);
-            const liveInfo = response.data?.[uid];
-            if (!liveInfo) {
-                pluginState.ctx.logger.error(
-                    response.code,
-                    response.message,
-                );
-                await sendReplyByToInfo(
-                    pluginState.ctx,
-                    toInfo,
-                    `未找到主播 ${uid} 的信息, 添加失败`,
-                );
-                return;
-            }
-
-            // 同步房间状态到 roomStore, 作为轮询基线
-            // （先于加入监听, 避免此处触发的开播事件重复推送给新目标）
-            const roomInfo = mapToRoomInfo(liveInfo);
-            if (roomInfo) {
-                this.roomStore.updateOrAdd(roomInfo);
-            }
-
-            this.monitorStore.add(uid, liveInfo.uname, toInfo);
-            await sendReplyByToInfo(
-                pluginState.ctx,
-                toInfo,
-                `已开始监听主播「${liveInfo.uname}」(${uid})`,
-            );
-
-            // 添加时主播正在直播 → 立即推送一次开播通知 (按目标自己的清单判定)
-            if (
-                liveInfo.live_status === 1 &&
-                this.isStartStreamPushEnabled(toInfo)
-            ) {
-                await this.pushStartStreamToTarget(
-                    uid,
-                    toInfo,
-                    liveInfo.uname,
-                );
-            }
-        } catch (_e) {
-            const errorMessage = `主播 ${uid} 添加失败`;
-            pluginState.ctx.logger.error(errorMessage, _e);
-            await sendReplyByToInfo(
-                pluginState.ctx,
-                toInfo,
-                errorMessage,
-            );
-        }
-    }
-
-    /**
-     * 删除直播间推送
-     */
-    async remove(uid: string, toInfo: BiliLiveMonitorToInfo) {
-        try {
-            const uname = this.getUname(uid);
-            // 移除前记录同接状态: 移除后该目标已不在记录中, 无从判断
-            const hadOnline = this.monitorStore.hasOnlineForTarget(
-                uid,
-                toInfo,
-            );
-            const isRemoved = this.monitorStore.remove(uid, toInfo);
-            const message = isRemoved
-                ? `已停止监听主播「${uname || uid}」(${uid})`
-                : `未找到主播「${uname || uid}」(${uid}) 的监听信息, 移除失败`;
-            // 级联移除同接监听（附属功能不独立存活, 由 store.remove 一并完成）
-            const cascadeNote =
-                isRemoved && hadOnline
-                    ? '\n(该主播的同接监听已一并关闭)'
-                    : '';
-            await sendReplyByToInfo(
-                pluginState.ctx,
-                toInfo,
-                message + cascadeNote,
-            );
-        } catch (e) {
-            const errorMessage = `主播 ${uid} 移除监听失败`;
-            pluginState.ctx.logger.error(errorMessage, e);
-            await sendReplyByToInfo(
-                pluginState.ctx,
-                toInfo,
-                errorMessage,
-            );
-        }
     }
 
     /**
@@ -262,54 +124,6 @@ class BiliLiveStoreService {
                 pluginState.ctx,
                 toInfo,
                 '取消订阅开播 @ 失败',
-            );
-        }
-    }
-
-    /**
-     * 该目标是否接收"开始直播"推送 (按目标自己的会话清单判定)
-     */
-    private isStartStreamPushEnabled(
-        toInfo: BiliLiveMonitorToInfo,
-    ): boolean {
-        return sessionConfigService.isPushTypeEnabled(
-            toInfo.id,
-            toInfo.type,
-            'start_stream',
-        );
-    }
-
-    /**
-     * 向单个目标推送一条开播通知（复用卡片/文本渲染）
-     * 渲染失败时静默, 不影响添加流程
-     */
-    private async pushStartStreamToTarget(
-        uid: string,
-        toInfo: BiliLiveMonitorToInfo,
-        uname: string,
-    ): Promise<void> {
-        try {
-            const event: ChangeEvent = {
-                uid,
-                type: 'start_stream',
-                newValue: 'streaming',
-            };
-            const message = await buildChangeMessage(
-                event,
-                this.roomStore,
-                uname,
-            );
-            if (message) {
-                await sendReplyByToInfo(
-                    pluginState.ctx,
-                    toInfo,
-                    message,
-                );
-            }
-        } catch (err) {
-            pluginState.ctx.logger.debug(
-                'add 立即推送开播通知失败:',
-                err,
             );
         }
     }

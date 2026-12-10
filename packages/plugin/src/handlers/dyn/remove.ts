@@ -1,6 +1,18 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
-import { biliDynamicStoreService } from '../../services/dyn/storeService';
+import type { MonitorTargetInput } from 'shared';
+import { removeDynMonitor } from '../../services/dyn/writeService';
+import { sendReplyByToInfo } from '../../utils/messageSend';
+
+/** 从消息事件推导当前会话 */
+function currentTarget(event: OB11Message): MonitorTargetInput {
+    const { message_type, group_id, user_id } = event;
+    const isGroup = message_type === 'group';
+    return {
+        id: String(isGroup ? group_id : user_id),
+        type: isGroup ? 'group' : 'private',
+    };
+}
 
 /**
  * 移除主播动态监听
@@ -16,12 +28,7 @@ export const removeDynHandler = async (
         return;
     }
 
-    const { message_type, group_id, user_id } = event;
-    const groupId =
-        message_type === 'group' ? String(group_id) : String(user_id);
-
-    await biliDynamicStoreService.remove(uid, {
-        id: groupId,
-        type: message_type,
-    });
+    const target = currentTarget(event);
+    const removed = await removeDynMonitor(uid, target);
+    await sendReplyByToInfo(ctx, target, removed.message);
 };

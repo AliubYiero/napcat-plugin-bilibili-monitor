@@ -32,6 +32,11 @@ import {
     addCollectionMonitors,
     removeCollectionMonitor,
 } from './collection/writeService';
+import { addDynMonitors, removeDynMonitor } from './dyn/writeService';
+import {
+    addLiveMonitors,
+    removeLiveMonitor,
+} from './live/writeService';
 import {
     getCollectionMonitors,
     getDynMonitors,
@@ -40,13 +45,9 @@ import {
     getMonitorHealth,
 } from './monitorStatusService';
 import {
-    addDynMonitors,
-    addLiveMonitors,
     isMonitorUid,
     parseLimitKind,
     parseMonitorTarget,
-    removeDynMonitor,
-    removeLiveMonitor,
     removeMonitorLimit,
     setMonitorLimit,
     setOnlineMonitor,
@@ -565,7 +566,7 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
     /** 移除动态目标 */
     router.deleteNoAuth(
         '/monitors/dyn/:uid/targets/:type/:id',
-        (req, res) => {
+        async (req, res) => {
             try {
                 const uid = req.params?.uid;
                 const target = parseMonitorTarget(req.params);
@@ -576,7 +577,7 @@ export function registerApiRoutes(ctx: NapCatPluginContext): void {
                 }
                 res.json({
                     code: 0,
-                    data: removeDynMonitor(uid, target),
+                    data: await removeDynMonitor(uid, target),
                 });
             } catch (err) {
                 ctx.logger.error('移除动态监听失败:', err);
