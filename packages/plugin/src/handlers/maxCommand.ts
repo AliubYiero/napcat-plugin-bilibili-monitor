@@ -8,7 +8,7 @@
 import type { OB11Message } from 'napcat-types/napcat-onebot';
 import type { NapCatPluginContext } from 'napcat-types/napcat-onebot/network/plugin/types';
 import type { MonitorLimitKind } from 'shared';
-import { getUserRole } from '../core/admin';
+import type { UserRole } from '../core/admin';
 import { biliDynamicStoreService } from '../services/dyn/storeService';
 import {
     getLimit,
@@ -21,6 +21,7 @@ import {
 } from '../services/limitService';
 import { biliOnlineMonitorService } from '../services/live/onlineMonitorService';
 import { biliLiveStoreService } from '../services/live/storeService';
+import { isLimitValue } from '../services/monitorTargets';
 import { BiliCollectionMonitorStore } from '../store/biliCollectionMonitorStore';
 import { sendReply } from '../utils/messageSend';
 import { toInfoFromEvent } from './live/utils';
@@ -42,7 +43,7 @@ interface MaxCommandSpec {
     count: (target: LimitTarget) => number;
 }
 
-/** 上限指令的 kind 规格表 (文案逐字对齐各指令原有输出) */
+/** 上限指令的 kind 规格表 (文案与各指令的既有输出一致) */
 export const MAX_COMMAND_SPECS: Record<
     MonitorLimitKind,
     MaxCommandSpec
@@ -95,6 +96,7 @@ export type MaxCommandHandler = (
     ctx: NapCatPluginContext,
     event: OB11Message,
     commands: string[],
+    userRole: UserRole,
 ) => Promise<void>;
 
 /**
@@ -118,6 +120,7 @@ export function createMaxHandler(
         ctx: NapCatPluginContext,
         event: OB11Message,
         target: LimitTarget,
+        role: UserRole,
     ): Promise<void> => {
         const limit = getLimit(spec.kind, target);
         const current = spec.count(target);
@@ -125,10 +128,7 @@ export function createMaxHandler(
             `当前会话${spec.noun}上限: ${limit === Infinity ? '无上限' : limit} (已监听 ${current})`,
         ];
 
-        if (
-            target.type === 'private' &&
-            getUserRole(event).role === 'superAdmin'
-        ) {
+        if (target.type === 'private' && role.role === 'superAdmin') {
             const limits = listLimits(spec.kind);
             if (limits.length > 0) {
                 lines.push(
@@ -171,22 +171,18 @@ export function createMaxHandler(
         await sendReply(ctx, event, lines.join('\n'));
     };
 
-    return async (ctx, event, commands) => {
+    return async (ctx, event, commands, role) => {
         const toInfo = toInfoFromEvent(event);
         const [firstArg, secondArg, thirdArg] = commands;
 
         // 无参数 → 查看模式
         if (!firstArg) {
-            await replyLimitInfo(ctx, event, toInfo);
+            await replyLimitInfo(ctx, event, toInfo, role);
             return;
         }
 
         const max = Number(firstArg);
-        if (
-            !Number.isInteger(max) ||
-            max < LIMIT_MIN ||
-            max > LIMIT_MAX
-        ) {
+        if (!isLimitValue(max)) {
             await sendReply(
                 ctx,
                 event,

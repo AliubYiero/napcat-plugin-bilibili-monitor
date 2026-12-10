@@ -22,6 +22,7 @@ import { getDynIntervalSeconds } from '../dyn/dynMode';
 import { DYN_PUSH_INTERVAL_MS } from '../dyn/pushPacing';
 import { healthSnapshot } from '../health/healthSnapshot';
 import {
+    classifyRound,
     type PollRoundOutcome,
     runPollRound,
 } from '../health/pollRound';
@@ -219,11 +220,7 @@ export class BiliCollectionPollingService {
             if (!isLast) await sleep(DYN_PUSH_INTERVAL_MS);
         }
 
-        if (errors.length === 0) return { status: 'ok' };
-        if (errors.length === checkedCount) {
-            return { status: 'failed', error: errors.join('; ') };
-        }
-        return { status: 'partial', errors };
+        return classifyRound(errors, checkedCount);
     }
 
     /** 检查一条记录并记健康状态; 返回本次是否真的执行了检查 */

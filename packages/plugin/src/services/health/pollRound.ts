@@ -66,6 +66,23 @@ export async function runPollRound(
     return delay;
 }
 
+/**
+ * 按失败数与尝试数归类一轮结局
+ *
+ * `attempted` 是本轮实际尝试的批次数 / 主播数 / 检查数。没有失败即
+ * 全部成功; 失败数达到尝试数即全部失败; 其余为部分失败。
+ */
+export function classifyRound(
+    errors: string[],
+    attempted: number,
+): PollRoundOutcome {
+    if (errors.length === 0) return { status: 'ok' };
+    if (attempted > 0 && errors.length >= attempted) {
+        return { status: 'failed', error: errors.join('; ') };
+    }
+    return { status: 'partial', errors };
+}
+
 /** 按结局落健康快照 (只经既有方法, 不手拼字段) */
 function applyOutcome(
     kind: PollKind,

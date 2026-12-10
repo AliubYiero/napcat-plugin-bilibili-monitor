@@ -91,15 +91,15 @@ export class LiveSessionService {
     /**
      * 开始新一场: 清上一场残留, 再触发首点同接采集
      *
-     * 清场是同步的 (调用返回前已清掉), 首点采集异步进行,
-     * 与旧链路一致: 开播兜底、重新开播后都要立刻有上一场的残留清空。
+     * 清场是同步的 (调用返回前已清掉), 首点采集异步进行;
+     * 开播兜底与重新开播后都要立刻清掉上一场的残留。
      */
     async begin(uid: string): Promise<void> {
         this.close(uid);
         await this.sample(uid);
     }
 
-    /** 采集当前同接: 仅对该主播开启同接监听时生效 (旧 capture 链路) */
+    /** 采集当前同接: 仅对该主播开启同接监听时生效 */
     async sample(uid: string): Promise<void> {
         await onlineSnapshotService.captureOnStart(uid);
     }
@@ -267,6 +267,13 @@ export class LiveSessionService {
     ): Promise<OB11PostSendMsg['message'] | null> {
         const data = this.chartData(uid, event);
         if (!data) return null;
+        return this.renderChart(data);
+    }
+
+    /** 渲染已组装的图表数据 (调用方已判过数据是否充分) */
+    async renderChart(
+        data: OnlineChartData,
+    ): Promise<OB11PostSendMsg['message'] | null> {
         return buildOnlineChartImageMessage(data);
     }
 
@@ -286,13 +293,10 @@ export class LiveSessionService {
             case 'title_changed':
             case 'area_changed': {
                 if (!old) break;
-                this.appendContent(event.uid, {
-                    title: old.title,
-                    parent_area_name: old.parent_area_name,
-                    area_name: old.area_name,
-                    startTime: old.live_time,
-                    endTime: nowSec,
-                });
+                this.appendContent(
+                    event.uid,
+                    contentFromOld(old, old.live_time, nowSec),
+                );
                 break;
             }
             case 'restart_stream': {
@@ -301,24 +305,22 @@ export class LiveSessionService {
                 // 下播时刻拿不到, 取新开播时间近似)
                 const restartEnd =
                     (event.newValue as number) || nowSec;
-                this.appendContent(event.uid, {
-                    title: old.title,
-                    parent_area_name: old.parent_area_name,
-                    area_name: old.area_name,
-                    startTime: old.live_time,
-                    endTime: restartEnd,
-                });
+                this.appendContent(
+                    event.uid,
+                    contentFromOld(old, old.live_time, restartEnd),
+                );
                 break;
             }
             case 'end_stream': {
                 if (!old) break;
-                this.appendContent(event.uid, {
-                    title: old.title,
-                    parent_area_name: old.parent_area_name,
-                    area_name: old.area_name,
-                    startTime: this.lastContentEnd(event.uid, old),
-                    endTime: nowSec,
-                });
+                this.appendContent(
+                    event.uid,
+                    contentFromOld(
+                        old,
+                        this.lastContentEnd(event.uid, old),
+                        nowSec,
+                    ),
+                );
                 break;
             }
             default:
@@ -399,6 +401,21 @@ export class LiveSessionService {
             averageOnline,
         };
     }
+}
+
+/** 用变更前的房间信息构造一段内容 (标题与分区取旧值) */
+function contentFromOld(
+    old: BiliLiveRoomInfo,
+    startTime: number,
+    endTime: number,
+): BiliLiveContent {
+    return {
+        title: old.title,
+        parent_area_name: old.parent_area_name,
+        area_name: old.area_name,
+        startTime,
+        endTime,
+    };
 }
 
 export const liveSessionService = LiveSessionService.getInstance();

@@ -13,7 +13,6 @@ import type {
     AddMonitorRequest,
     MonitorTargetInput,
     MonitorTargetResult,
-    MonitorWriteCode,
 } from 'shared';
 import {
     api_getStatusInfoByUids,
@@ -33,10 +32,12 @@ import { sendReplyByToInfo } from '../../utils/messageSend';
 import { getLimit, isLimitReached } from '../limitService';
 import {
     dedupeTargets,
+    fillFailures,
     invalidResult,
     isMonitorUid,
     parseMonitorTarget,
     result,
+    type TargetDecision,
 } from '../monitorTargets';
 import { sessionConfigService } from '../sessionConfigService';
 import { buildChangeMessage } from './pushCardService';
@@ -47,13 +48,7 @@ export interface AddLiveMonitorOptions {
     pushStartStream?: boolean;
 }
 
-/** 单个目标的判定: done 已定结果, null 表示仍待写入 */
-interface Decision {
-    target: MonitorTargetInput;
-    done: MonitorTargetResult | null;
-}
-
-/** 上限文案 (沿用指令侧措辞) */
+/** 上限文案 (与指令的提示措辞一致) */
 function liveLimitMessage(
     target: MonitorTargetInput,
     current: number,
@@ -62,19 +57,6 @@ function liveLimitMessage(
     return target.type === 'private'
         ? `私聊仅支持监听 ${limit} 个主播, 当前监听数已达上限 (${current}/${limit}), 请先使用 #bili live remove 移除现有订阅`
         : `当前监听数已达上限 (${current}/${limit})，请联系机器人管理员或使用 #bili live remove 移除现有订阅`;
-}
-
-/** 把尚未写入的目标统一标成失败 (已定结果保持不变) */
-function fillFailures(
-    decisions: Decision[],
-    message: string,
-    code: MonitorWriteCode,
-): MonitorTargetResult[] {
-    return decisions.map(
-        (decision) =>
-            decision.done ??
-            result(decision.target, false, message, code),
-    );
 }
 
 /** 该目标是否接收开播推送 (按目标自己的会话清单判定) */
@@ -138,7 +120,7 @@ export async function addLiveMonitors(
 
     const monitorStore = BiliLiveMonitorStore.getInstance();
     // 先做本地判定: 必然失败的目标不该为它打上游请求
-    const decisions: Decision[] = targets.map((target) => {
+    const decisions: TargetDecision[] = targets.map((target) => {
         if (monitorStore.has(uid, target)) {
             const uname = monitorStore.getByUid(uid)?.uname ?? '';
             return {

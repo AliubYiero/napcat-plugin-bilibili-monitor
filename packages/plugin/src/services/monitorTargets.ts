@@ -99,3 +99,22 @@ export function dedupeTargets(
     }
     return out;
 }
+
+/** 单个目标的写入判定: done 已定结果, null 表示仍待写入 */
+export interface TargetDecision {
+    target: MonitorTargetInput;
+    done: MonitorTargetResult | null;
+}
+
+/** 把尚未写入的目标统一标成失败 (已定结果保持不变) */
+export function fillFailures(
+    decisions: TargetDecision[],
+    message: string,
+    code: MonitorWriteCode,
+): MonitorTargetResult[] {
+    return decisions.map(
+        (decision) =>
+            decision.done ??
+            result(decision.target, false, message, code),
+    );
+}

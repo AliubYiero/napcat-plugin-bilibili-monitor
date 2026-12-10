@@ -22,6 +22,7 @@ import {
 import { sleep } from '../../utils/sleep';
 import { healthSnapshot } from '../health/healthSnapshot';
 import {
+    classifyRound,
     type PollRoundOutcome,
     runPollRound,
 } from '../health/pollRound';
@@ -177,11 +178,7 @@ export class BiliDynamicPollingService {
                 );
             }
         }
-        if (errors.length === 0) return { status: 'ok' };
-        if (errors.length === uniqueUids.length) {
-            return { status: 'failed', error: errors.join('; ') };
-        }
-        return { status: 'partial', errors };
+        return classifyRound(errors, uniqueUids.length);
     }
 
     /**

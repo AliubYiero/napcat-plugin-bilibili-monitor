@@ -36,6 +36,7 @@ import { isFollowFeedMode } from '../dyn/dynMode';
 import { fetchAndPushUidDynamic } from '../dyn/fetchUidDynamicService';
 import { healthSnapshot } from '../health/healthSnapshot';
 import {
+    classifyRound,
     type PollRoundOutcome,
     runPollRound,
 } from '../health/pollRound';
@@ -222,11 +223,7 @@ export class BiliLivePollingService {
                 );
             }
         }
-        if (errors.length === 0) return { status: 'ok' };
-        if (errors.length === batchCount) {
-            return { status: 'failed', error: errors.join('; ') };
-        }
-        return { status: 'partial', errors };
+        return classifyRound(errors, batchCount);
     }
 
     /** 处理变化事件并推送 */

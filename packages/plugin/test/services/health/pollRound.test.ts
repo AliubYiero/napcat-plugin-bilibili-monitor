@@ -15,6 +15,7 @@ vi.mock('../../../src/core/state', async () => {
 
 import { healthSnapshot } from '../../../src/services/health/healthSnapshot';
 import {
+    classifyRound,
     type PollRoundOptions,
     type PollRoundOutcome,
     runPollRound,
@@ -163,5 +164,25 @@ describe('轮询轮次协议: 异常与调度', () => {
         // 本轮结局照常落定, 只是不再排下一拍
         expect(health.lastSuccessAt).not.toBeNull();
         expect(health.running).toBe(false);
+    });
+});
+
+describe('轮次结局归类', () => {
+    it('没有失败: 全部成功', () => {
+        expect(classifyRound([], 3)).toEqual({ status: 'ok' });
+    });
+
+    it('部分失败: 失败数与尝试数不等', () => {
+        expect(classifyRound(['a 失败'], 3)).toEqual({
+            status: 'partial',
+            errors: ['a 失败'],
+        });
+    });
+
+    it('全部失败: 失败数达到尝试数, 明细合并成一条错误', () => {
+        expect(classifyRound(['a 失败', 'b 失败'], 2)).toEqual({
+            status: 'failed',
+            error: 'a 失败; b 失败',
+        });
     });
 });

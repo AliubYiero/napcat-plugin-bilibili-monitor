@@ -65,7 +65,7 @@ export const showOnlineHandler = async (
         return;
     }
 
-    // 收集图表数据：直播中为 [live_time, 最新采样], 其余场景数据不足时提示
+    // 快照不足两点时图表没有意义, 直接提示 (直播中的提示带上"稍后再试")
     const view = liveSessionService.view(uid);
     const data = liveSessionService.chartData(uid);
     if (!data || data.onlineSnapshots.length < 2) {
@@ -85,7 +85,7 @@ export const showOnlineHandler = async (
     }
 
     // 渲染图表, 失败回退文本摘要
-    const message = await liveSessionService.chart(uid);
+    const message = await liveSessionService.renderChart(data);
     if (message) {
         await sendReplyByToInfo(ctx, toInfo, message);
         return;

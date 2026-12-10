@@ -13,7 +13,6 @@ import type {
     AddMonitorRequest,
     MonitorTargetInput,
     MonitorTargetResult,
-    MonitorWriteCode,
 } from 'shared';
 import { api_getDynamicFeed } from '../../api/getDynamicFeed';
 import { pluginState } from '../../core/state';
@@ -22,10 +21,12 @@ import { BiliDynMonitorStore } from '../../store/biliDynMonitorStore';
 import { getLimit, isLimitReached } from '../limitService';
 import {
     dedupeTargets,
+    fillFailures,
     invalidResult,
     isMonitorUid,
     parseMonitorTarget,
     result,
+    type TargetDecision,
 } from '../monitorTargets';
 import { isFollowFeedMode } from './dynMode';
 import {
@@ -34,12 +35,6 @@ import {
     releaseFollow,
 } from './followService';
 import { addDynCachedIds, removeDynRuntime } from './runtimeService';
-
-/** 单个目标的判定: done 已定结果, null 表示仍待写入 */
-interface Decision {
-    target: MonitorTargetInput;
-    done: MonitorTargetResult | null;
-}
 
 /** 某个会话已监听的主播数 (上限判定口径) */
 function countForTarget(
@@ -57,7 +52,7 @@ function countForTarget(
         ).length;
 }
 
-/** 上限文案 (沿用指令侧措辞) */
+/** 上限文案 (与指令的提示措辞一致) */
 function dynLimitMessage(
     target: MonitorTargetInput,
     current: number,
@@ -67,19 +62,6 @@ function dynLimitMessage(
     return target.type === 'private'
         ? `私聊动态监听上限为 ${limitText}, 当前监听数已达上限 (${current}/${limitText}), 请先移除现有订阅`
         : `当前动态监听数已达上限 (${current}/${limitText}), 请先移除现有订阅`;
-}
-
-/** 把尚未写入的目标统一标成失败 (已定结果保持不变) */
-function fillFailures(
-    decisions: Decision[],
-    message: string,
-    code: MonitorWriteCode,
-): MonitorTargetResult[] {
-    return decisions.map(
-        (decision) =>
-            decision.done ??
-            result(decision.target, false, message, code),
-    );
 }
 
 /**
@@ -109,7 +91,7 @@ export async function addDynMonitors(
 
     const dynStore = BiliDynMonitorStore.getInstance();
     // 先做本地判定: 必然失败的目标不该为它打上游请求
-    const decisions: Decision[] = targets.map((target) => {
+    const decisions: TargetDecision[] = targets.map((target) => {
         if (dynStore.has(uid, target)) {
             const uname = dynStore.getByUid(uid)?.uname ?? '';
             return {
